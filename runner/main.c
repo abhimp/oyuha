@@ -1,0 +1,702 @@
+/*
+ * oyuha-run: minimal freestanding rootless Linux container runner.
+ * Zero libc, zero Python. Links only libstd.a and libjson.a.
+ *
+ * Usage:
+ *   oyuha-run has <rootfs_dir>
+ *   oyuha-run run [--net=host|none] [--hostname NAME] [--config FILE] <rootfs_dir> [cmd [args...]]
+ */
+
+#include "std.h"
+#include "json/json.h"
+#include "syscall/syscall.h"
+
+#define ERR_ENOENT (-2)
+#define ERR_EACCES (-13)
+#define ERR_EEXIST (-17)
+#define ERR_EPERM  (-1)
+
+#define NET_HOST 0
+#define NET_NONE 1
+
+static int streq(const char *a, const char *b) {
+    while (*a && *b && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+static int starts_with(const char *s, const char *prefix) {
+    while (*prefix) {
+        if (*s++ != *prefix++) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void eprint(const char *s) {
+    unsigned long len = cstr_len(s);
+    unsigned long written = 0;
+    while (written < len) {
+        long n = write(STDERR_FD, s + written, len - written);
+        if (n <= 0) {
+            break;
+        }
+        written += (unsigned long)n;
+    }
+}
+
+static void eprint_long(long v) {
+    char buf[32];
+    unsigned long u;
+    unsigned long i = sizeof(buf) - 1;
+    buf[i] = '\0';
+    if (v < 0) {
+        u = (unsigned long)(0L - v);
+    } else {
+        u = (unsigned long)v;
+    }
+    if (u == 0) {
+        buf[--i] = '0';
+    } else {
+        while (u != 0) {
+            buf[--i] = (char)('0' + (u % 10));
+            u /= 10;
+        }
+    }
+    if (v < 0) {
+        buf[--i] = '-';
+    }
+    eprint(buf + i);
+}
+
+static char *join_path(const char *dir, const char *rel) {
+    unsigned long dlen = cstr_len(dir);
+    unsigned long rlen = cstr_len(rel);
+    int need_slash = (dlen > 0 && dir[dlen - 1] != '/' && rlen > 0 && rel[0] != '/');
+    char *out = (char *)malloc(dlen + (unsigned long)need_slash + rlen + 1);
+    unsigned long i, pos = 0;
+    if (!out) {
+        return (char *)0;
+    }
+    for (i = 0; i < dlen; i++) out[pos++] = dir[i];
+    if (need_slash) out[pos++] = '/';
+    for (i = 0; i < rlen; i++) out[pos++] = rel[i];
+    out[pos] = '\0';
+    return out;
+}
+
+static char *str_dup(const char *s) {
+    unsigned long len = cstr_len(s);
+    char *out = (char *)malloc(len + 1);
+    unsigned long i;
+    if (!out) {
+        return (char *)0;
+    }
+    for (i = 0; i < len; i++) {
+        out[i] = s[i];
+    }
+    out[len] = '\0';
+    return out;
+}
+
+static int write_proc_file(const char *path, const char *data) {
+    long fd = open(path, O_WRONLY, 0);
+    unsigned long len = cstr_len(data);
+    long n;
+    if (fd < 0) {
+        return -1;
+    }
+    n = write(fd, data, len);
+    (void)close(fd);
+    return (n == (long)len) ? 0 : -1;
+}
+
+static unsigned long fmt_ulong(char *buf, unsigned long v) {
+    char tmp[32];
+    unsigned long i = 0, j;
+    if (v == 0) {
+        buf[0] = '0';
+        return 1;
+    }
+    while (v != 0) {
+        tmp[i++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    for (j = 0; j < i; j++) {
+        buf[j] = tmp[i - 1 - j];
+    }
+    return i;
+}
+
+static int write_id_map(const char *path, unsigned long host_id) {
+    char buf[64];
+    unsigned long pos = 0;
+    buf[pos++] = '0';
+    buf[pos++] = ' ';
+    pos += fmt_ulong(buf + pos, host_id);
+    buf[pos++] = ' ';
+    buf[pos++] = '1';
+    buf[pos++] = '\n';
+    buf[pos] = '\0';
+    return write_proc_file(path, buf);
+}
+
+static int bring_up_loopback(void) {
+    /* Linux struct ifreq: ifr_name[16] at offset 0, short ifr_flags at offset 16 */
+    unsigned char ifr[64];
+    unsigned long i;
+    long fd;
+    short flags;
+
+    for (i = 0; i < sizeof(ifr); i++) {
+        ifr[i] = 0;
+    }
+    ifr[0] = 'l';
+    ifr[1] = 'o';
+
+    fd = sys_socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    if (sys_ioctl(fd, SIOCGIFFLAGS, ifr) < 0) {
+        (void)close(fd);
+        return -1;
+    }
+    flags = (short)((unsigned short)ifr[16] | ((unsigned short)ifr[17] << 8));
+    flags = (short)(flags | IFF_UP);
+    ifr[16] = (unsigned char)(flags & 0xFF);
+    ifr[17] = (unsigned char)((flags >> 8) & 0xFF);
+
+    if (sys_ioctl(fd, SIOCSIFFLAGS, ifr) < 0) {
+        (void)close(fd);
+        return -1;
+    }
+    (void)close(fd);
+    return 0;
+}
+
+static void mkdir_ignore_exist(const char *path, long mode) {
+    long r = sys_mkdirat(AT_FDCWD, path, mode);
+    (void)r;
+}
+
+static void ensure_empty_file(const char *path) {
+    long fd;
+    (void)sys_unlinkat(AT_FDCWD, path, 0);
+    fd = create(path, 0644);
+    if (fd >= 0) {
+        (void)close(fd);
+    }
+}
+
+static void setup_mounts(const char *rootfs) {
+    static const char *const devs[] = {
+        "null", "zero", "full", "random", "urandom", "tty", (const char *)0
+    };
+    char *p_proc = join_path(rootfs, "proc");
+    char *p_sys  = join_path(rootfs, "sys");
+    char *p_dev  = join_path(rootfs, "dev");
+    char *p_pts  = join_path(rootfs, "dev/pts");
+    char *p_shm  = join_path(rootfs, "dev/shm");
+    char *p_tmp  = join_path(rootfs, "tmp");
+    char *p_fd   = join_path(rootfs, "dev/fd");
+    char *p_in   = join_path(rootfs, "dev/stdin");
+    char *p_out  = join_path(rootfs, "dev/stdout");
+    char *p_err  = join_path(rootfs, "dev/stderr");
+    char *p_ptmx = join_path(rootfs, "dev/ptmx");
+    unsigned long i;
+
+    (void)sys_mount((const char *)0, "/", (const char *)0, MS_REC | MS_PRIVATE, (const void *)0);
+
+    mkdir_ignore_exist(p_proc, 0755);
+    mkdir_ignore_exist(p_sys, 0755);
+    mkdir_ignore_exist(p_dev, 0755);
+    mkdir_ignore_exist(p_pts, 0755);
+    mkdir_ignore_exist(p_shm, 01777);
+    mkdir_ignore_exist(p_tmp, 01777);
+
+    if (sys_mount("proc", p_proc, "proc", 0, (const void *)0) < 0) {
+        eprint("oyuha-run: warning: mount /proc failed\n");
+    }
+
+    if (sys_mount("/sys", p_sys, (const char *)0, MS_BIND | MS_REC, (const void *)0) == 0) {
+        (void)sys_mount((const char *)0, p_sys, (const char *)0, MS_REC | MS_SLAVE, (const void *)0);
+    } else {
+        (void)sys_mount("/sys", p_sys, (const char *)0, MS_BIND, (const void *)0);
+    }
+
+    for (i = 0; devs[i]; i++) {
+        char *src = join_path("/dev", devs[i]);
+        char *dst = join_path(p_dev, devs[i]);
+        if (src && dst) {
+            long probe = open(src, O_RDONLY, 0);
+            if (probe >= 0) {
+                (void)close(probe);
+                ensure_empty_file(dst);
+                (void)sys_mount(src, dst, (const char *)0, MS_BIND, (const void *)0);
+            }
+        }
+        free(src);
+        free(dst);
+    }
+
+    (void)sys_unlinkat(AT_FDCWD, p_fd, 0);
+    (void)sys_symlinkat("/proc/self/fd", AT_FDCWD, p_fd);
+    (void)sys_unlinkat(AT_FDCWD, p_in, 0);
+    (void)sys_symlinkat("/proc/self/fd/0", AT_FDCWD, p_in);
+    (void)sys_unlinkat(AT_FDCWD, p_out, 0);
+    (void)sys_symlinkat("/proc/self/fd/1", AT_FDCWD, p_out);
+    (void)sys_unlinkat(AT_FDCWD, p_err, 0);
+    (void)sys_symlinkat("/proc/self/fd/2", AT_FDCWD, p_err);
+
+    (void)sys_mount("tmpfs", p_shm, "tmpfs", 0, "mode=1777");
+    if (sys_mount("devpts", p_pts, "devpts", 0, "newinstance,ptmxmode=0666") == 0) {
+        (void)sys_unlinkat(AT_FDCWD, p_ptmx, 0);
+        (void)sys_symlinkat("pts/ptmx", AT_FDCWD, p_ptmx);
+    }
+
+    free(p_proc);
+    free(p_sys);
+    free(p_dev);
+    free(p_pts);
+    free(p_shm);
+    free(p_tmp);
+    free(p_fd);
+    free(p_in);
+    free(p_out);
+    free(p_err);
+    free(p_ptmx);
+}
+
+static char *read_file_all(const char *path, unsigned long *out_len) {
+    long fd = open(path, O_RDONLY, 0);
+    long sz;
+    char *buf;
+    unsigned long got = 0;
+
+    if (fd < 0) {
+        return (char *)0;
+    }
+    sz = seek(fd, 0, SEEK_END);
+    if (sz < 0) {
+        (void)close(fd);
+        return (char *)0;
+    }
+    (void)seek(fd, 0, SEEK_SET);
+    buf = (char *)malloc((unsigned long)sz + 1);
+    if (!buf) {
+        (void)close(fd);
+        return (char *)0;
+    }
+    while (got < (unsigned long)sz) {
+        long n = read(fd, buf + got, (unsigned long)sz - got);
+        if (n <= 0) {
+            free(buf);
+            (void)close(fd);
+            return (char *)0;
+        }
+        got += (unsigned long)n;
+    }
+    buf[got] = '\0';
+    (void)close(fd);
+    *out_len = got;
+    return buf;
+}
+
+static int has_env_key(char **envp, unsigned long env_len, const char *key) {
+    unsigned long klen = cstr_len(key);
+    unsigned long i;
+    for (i = 0; i < env_len; i++) {
+        const char *e = envp[i];
+        unsigned long j = 0;
+        while (j < klen && e[j] == key[j]) j++;
+        if (j == klen && e[j] == '=') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static const char *get_env_val(char **envp, unsigned long env_len, const char *key) {
+    unsigned long klen = cstr_len(key);
+    unsigned long i;
+    for (i = 0; i < env_len; i++) {
+        const char *e = envp[i];
+        unsigned long j = 0;
+        while (j < klen && e[j] == key[j]) j++;
+        if (j == klen && e[j] == '=') {
+            return e + klen + 1;
+        }
+    }
+    return (const char *)0;
+}
+
+static const char *host_env_val(const char *key) {
+    char **hep = std_envp();
+    unsigned long klen = cstr_len(key);
+    if (!hep) {
+        return (const char *)0;
+    }
+    while (*hep) {
+        const char *e = *hep;
+        unsigned long j = 0;
+        while (j < klen && e[j] == key[j]) j++;
+        if (j == klen && e[j] == '=') {
+            return e + klen + 1;
+        }
+        hep++;
+    }
+    return (const char *)0;
+}
+
+static void push_str(char ***arr, unsigned long *len, unsigned long *cap, char *s) {
+    if (*len + 1 >= *cap) {
+        unsigned long ncap = (*cap == 0) ? 16 : (*cap * 2);
+        char **na = (char **)realloc(*arr, ncap * sizeof(char *));
+        if (!na) {
+            free(s);
+            return;
+        }
+        *arr = na;
+        *cap = ncap;
+    }
+    (*arr)[(*len)++] = s;
+    (*arr)[*len] = (char *)0;
+}
+
+static int exec_in_path(char *const argv[], char *const envp[], const char *path_env) {
+    const char *prog = argv[0];
+    unsigned long i;
+    int saw_eacces = 0;
+
+    for (i = 0; prog[i] != '\0'; i++) {
+        if (prog[i] == '/') {
+            long r = sys_execve(prog, argv, envp);
+            return (r == ERR_EACCES) ? 126 : 127;
+        }
+    }
+
+    if (!path_env) {
+        path_env = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    }
+
+    {
+        const char *p = path_env;
+        for (;;) {
+            const char *seg = p;
+            unsigned long slen = 0;
+            unsigned long plen = cstr_len(prog);
+            char *cand;
+            unsigned long pos = 0;
+            long r;
+
+            while (*p && *p != ':') { p++; slen++; }
+
+            cand = (char *)malloc((slen ? slen : 1) + 1 + plen + 1);
+            if (!cand) {
+                return 127;
+            }
+            if (slen == 0) {
+                cand[pos++] = '.';
+            } else {
+                for (i = 0; i < slen; i++) cand[pos++] = seg[i];
+            }
+            if (cand[pos - 1] != '/') cand[pos++] = '/';
+            for (i = 0; i < plen; i++) cand[pos++] = prog[i];
+            cand[pos] = '\0';
+
+            r = sys_execve(cand, argv, envp);
+            free(cand);
+            if (r == ERR_EACCES) {
+                saw_eacces = 1;
+            }
+
+            if (*p == '\0') {
+                break;
+            }
+            p++;
+        }
+    }
+
+    return saw_eacces ? 126 : 127;
+}
+
+static int cmd_has(const char *path) {
+    long fd = open(path, O_RDONLY, 0);
+    if (fd >= 0) {
+        (void)close(fd);
+        return 0;
+    }
+    return 1;
+}
+
+static int cmd_run(int argc, char **argv) {
+    int net_mode = NET_HOST;
+    const char *hostname = "oyuha";
+    const char *config_path = (const char *)0;
+    const char *rootfs = (const char *)0;
+    int i = 0;
+
+    char **envp = (char **)0;
+    unsigned long env_len = 0, env_cap = 0;
+    char **cmd_argv = (char **)0;
+    unsigned long cmd_len = 0, cmd_cap = 0;
+    char *workdir = (char *)0;
+
+    struct json_value *cfg_doc = (struct json_value *)0;
+    unsigned long host_uid, host_gid;
+    long ns_flags;
+    long pid;
+    int status = 0;
+
+    while (i < argc) {
+        const char *a = argv[i];
+        if (streq(a, "--net=host")) {
+            net_mode = NET_HOST;
+            i++;
+        } else if (streq(a, "--net=none")) {
+            net_mode = NET_NONE;
+            i++;
+        } else if (streq(a, "--net") && i + 1 < argc) {
+            if (streq(argv[i + 1], "host")) {
+                net_mode = NET_HOST;
+            } else if (streq(argv[i + 1], "none")) {
+                net_mode = NET_NONE;
+            } else {
+                eprint("oyuha-run: unsupported --net mode (use host or none)\n");
+                return 1;
+            }
+            i += 2;
+        } else if (streq(a, "--hostname") && i + 1 < argc) {
+            hostname = argv[i + 1];
+            i += 2;
+        } else if (streq(a, "--config") && i + 1 < argc) {
+            config_path = argv[i + 1];
+            i += 2;
+        } else if (streq(a, "--")) {
+            i++;
+            break;
+        } else if (starts_with(a, "-")) {
+            eprint("oyuha-run: unknown option: ");
+            eprint(a);
+            eprint("\n");
+            return 1;
+        } else {
+            break;
+        }
+    }
+
+    if (i >= argc) {
+        eprint("usage: oyuha-run run [--net=host|none] [--hostname NAME] [--config FILE] <rootfs_dir> [cmd [args...]]\n");
+        return 1;
+    }
+
+    rootfs = argv[i++];
+
+    if (cmd_has(rootfs) != 0) {
+        eprint("oyuha-run: rootfs not found: ");
+        eprint(rootfs);
+        eprint("\n");
+        return 1;
+    }
+
+    /* Parse optional OCI image config JSON using libjson.a */
+    if (config_path) {
+        unsigned long cfg_len = 0;
+        char *cfg_buf = read_file_all(config_path, &cfg_len);
+        if (cfg_buf) {
+            cfg_doc = json_parse(cfg_buf, cfg_len);
+            free(cfg_buf);
+        }
+    }
+
+    if (cfg_doc) {
+        const struct json_value *inner = json_get(cfg_doc, "config");
+        const struct json_value *sec = inner ? inner : cfg_doc;
+        const struct json_value *jenv = json_get(sec, "Env");
+        const struct json_value *jwd  = json_get(sec, "WorkingDir");
+        const struct json_value *jep  = json_get(sec, "Entrypoint");
+        const struct json_value *jcmd = json_get(sec, "Cmd");
+        unsigned long k;
+
+        if (!jenv) jenv = json_get(sec, "env");
+        if (!jwd)  jwd  = json_get(sec, "cwd");
+        if (!jcmd) jcmd = json_get(sec, "cmd");
+
+        if (jenv && jenv->type == JSON_ARRAY) {
+            for (k = 0; k < jenv->v.arr.len; k++) {
+                const struct json_value *it = json_at(jenv, k);
+                if (it && it->type == JSON_STRING) {
+                    push_str(&envp, &env_len, &env_cap, str_dup(it->v.str.ptr));
+                }
+            }
+        }
+        if (jwd && jwd->type == JSON_STRING && jwd->v.str.len > 0) {
+            workdir = str_dup(jwd->v.str.ptr);
+        }
+        if (i >= argc) {
+            if (jep && jep->type == JSON_ARRAY) {
+                for (k = 0; k < jep->v.arr.len; k++) {
+                    const struct json_value *it = json_at(jep, k);
+                    if (it && it->type == JSON_STRING) {
+                        push_str(&cmd_argv, &cmd_len, &cmd_cap, str_dup(it->v.str.ptr));
+                    }
+                }
+            }
+            if (jcmd && jcmd->type == JSON_ARRAY) {
+                for (k = 0; k < jcmd->v.arr.len; k++) {
+                    const struct json_value *it = json_at(jcmd, k);
+                    if (it && it->type == JSON_STRING) {
+                        push_str(&cmd_argv, &cmd_len, &cmd_cap, str_dup(it->v.str.ptr));
+                    }
+                }
+            }
+        }
+        json_free(cfg_doc);
+    }
+
+    if (i < argc) {
+        while (i < argc) {
+            push_str(&cmd_argv, &cmd_len, &cmd_cap, str_dup(argv[i++]));
+        }
+    }
+    if (cmd_len == 0) {
+        push_str(&cmd_argv, &cmd_len, &cmd_cap, str_dup("/bin/sh"));
+    }
+
+    if (!has_env_key(envp, env_len, "PATH")) {
+        push_str(&envp, &env_len, &env_cap,
+                 str_dup("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"));
+    }
+    if (!has_env_key(envp, env_len, "HOME")) {
+        push_str(&envp, &env_len, &env_cap, str_dup("HOME=/root"));
+    }
+    if (!has_env_key(envp, env_len, "TERM")) {
+        const char *hterm = host_env_val("TERM");
+        const char *tval = hterm ? hterm : "xterm";
+        unsigned long tlen = cstr_len(tval);
+        char *tentry = (char *)malloc(5 + tlen + 1);
+        if (tentry) {
+            unsigned long k;
+            tentry[0] = 'T'; tentry[1] = 'E'; tentry[2] = 'R'; tentry[3] = 'M'; tentry[4] = '=';
+            for (k = 0; k < tlen; k++) tentry[5 + k] = tval[k];
+            tentry[5 + tlen] = '\0';
+            push_str(&envp, &env_len, &env_cap, tentry);
+        }
+    }
+    if (!workdir) {
+        workdir = str_dup("/");
+    }
+
+    host_uid = (unsigned long)sys_getuid();
+    host_gid = (unsigned long)sys_getgid();
+
+    ns_flags = CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWPID;
+    if (host_uid != 0) {
+        ns_flags |= CLONE_NEWUSER;
+    }
+    if (net_mode == NET_NONE) {
+        ns_flags |= CLONE_NEWNET;
+    }
+
+    if (sys_unshare(ns_flags) < 0) {
+        eprint("oyuha-run: unshare failed (rootless requires unprivileged user namespaces)\n");
+        eprint("  check: sysctl kernel.unprivileged_userns_clone\n");
+        eprint("  check: sysctl kernel.apparmor_restrict_unprivileged_userns\n");
+        return 1;
+    }
+
+    if (host_uid != 0) {
+        (void)write_proc_file("/proc/self/setgroups", "deny\n");
+        if (write_id_map("/proc/self/uid_map", host_uid) != 0 ||
+            write_id_map("/proc/self/gid_map", host_gid) != 0) {
+            eprint("oyuha-run: failed to write uid_map/gid_map\n");
+            return 1;
+        }
+    }
+
+    pid = sys_fork();
+    if (pid < 0) {
+        eprint("oyuha-run: fork failed\n");
+        return 1;
+    }
+
+    if (pid == 0) {
+        int rc;
+        const char *path_env = get_env_val(envp, env_len, "PATH");
+
+        (void)sys_sethostname(hostname, cstr_len(hostname));
+
+        if (net_mode == NET_NONE) {
+            (void)bring_up_loopback();
+        }
+
+        setup_mounts(rootfs);
+
+        if (sys_chroot(rootfs) < 0) {
+            eprint("oyuha-run: chroot failed\n");
+            sys_exit(125);
+        }
+        if (sys_chdir(workdir) < 0) {
+            if (sys_chdir("/") < 0) {
+                eprint("oyuha-run: chdir failed\n");
+                sys_exit(125);
+            }
+        }
+
+        rc = exec_in_path(cmd_argv, envp, path_env);
+        eprint("oyuha-run: failed to execute: ");
+        eprint(cmd_argv[0]);
+        eprint(" (exit ");
+        eprint_long(rc);
+        eprint(")\n");
+        sys_exit(rc);
+    }
+
+    while (sys_wait4(pid, &status, 0, (void *)0) < 0) {
+        /* retry if interrupted */
+    }
+    if ((status & 0x7F) == 0) {
+        return (status >> 8) & 0xFF;
+    }
+    return 128 + (status & 0x7F);
+}
+
+int main(void) {
+    int argc = std_argc();
+    char **argv = std_argv();
+
+    if (argc < 2) {
+        eprint("usage:\n");
+        eprint("  oyuha-run has <rootfs_dir>\n");
+        eprint("  oyuha-run run [--net=host|none] [--hostname NAME] [--config FILE] <rootfs_dir> [cmd [args...]]\n");
+        return 1;
+    }
+
+    if (streq(argv[1], "has")) {
+        if (argc < 3) {
+            eprint("usage: oyuha-run has <rootfs_dir>\n");
+            return 1;
+        }
+        return cmd_has(argv[2]);
+    }
+
+    if (streq(argv[1], "run")) {
+        return cmd_run(argc - 2, argv + 2);
+    }
+
+    if (streq(argv[1], "-h") || streq(argv[1], "--help")) {
+        print_str("usage:\n");
+        print_str("  oyuha-run has <rootfs_dir>\n");
+        print_str("  oyuha-run run [--net=host|none] [--hostname NAME] [--config FILE] <rootfs_dir> [cmd [args...]]\n");
+        return 0;
+    }
+
+    eprint("oyuha-run: unknown command: ");
+    eprint(argv[1]);
+    eprint("\n");
+    return 1;
+}

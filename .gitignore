@@ -1,0 +1,9 @@
+# Build outputs
+*.o
+*.a
+build/
+local/
+
+# Compiled binaries
+example/hello
+runner/oyuha-run

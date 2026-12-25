@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            cc: gcc
+            ar: ar
+            strip: strip
+            apt_pkg: ""
+            run_tests: true
+          - target: linux-arm64
+            cc: aarch64-linux-gnu-gcc
+            ar: aarch64-linux-gnu-ar
+            strip: aarch64-linux-gnu-strip
+            apt_pkg: gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+            run_tests: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install cross-compiler
+        if: matrix.apt_pkg != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.apt_pkg }}
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VER="${GITHUB_REF_NAME}"
+          else
+            VER="dev-${GITHUB_SHA::7}"
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build libraries, runner, and example
+        run: |
+          CC="${{ matrix.cc }}"
+          AR="${{ matrix.ar }}"
+          make -C lib      clean all CC="$CC" AR="$AR"
+          make -C lib/json clean all CC="$CC" AR="$AR"
+          make -C lib/sha  clean all CC="$CC" AR="$AR"
+          make -C lib/tar  clean all CC="$CC" AR="$AR"
+          make -C runner   clean all CC="$CC" AR="$AR"
+          make -C example  clean all CC="$CC" AR="$AR"
+
+      - name: Smoke test (native amd64)
+        if: matrix.run_tests
+        run: |
+          ./example/hello
+          ./runner/oyuha-run --help
+          ./runner/oyuha-run has /tmp
+          bash -n oyuha run_image.sh
+          ./oyuha --help >/dev/null
+          ldd ./runner/oyuha-run 2>&1 | grep -q "not a dynamic executable"
+
+      - name: Package release archive
+        run: |
+          VER="${{ steps.version.outputs.version }}"
+          NAME="oyuha-${VER}-${{ matrix.target }}"
+          STAGE="dist/${NAME}"
+          STRIP="${{ matrix.strip }}"
+
+          rm -rf dist
+          mkdir -p \
+            "${STAGE}/runner" \
+            "${STAGE}/bin" \
+            "${STAGE}/lib" \
+            "${STAGE}/include/syscall" \
+            "${STAGE}/include/json" \
+            "${STAGE}/include/sha" \
+            "${STAGE}/include/tar"
+
+          cp oyuha "${STAGE}/oyuha"
+          cp runner/oyuha-run "${STAGE}/runner/oyuha-run"
+          cp example/hello "${STAGE}/bin/hello"
+          "${STRIP}" --strip-all "${STAGE}/runner/oyuha-run" "${STAGE}/bin/hello"
+          chmod +x "${STAGE}/oyuha" "${STAGE}/runner/oyuha-run" "${STAGE}/bin/hello"
+
+          cp lib/libstd.a lib/json/libjson.a lib/sha/libsha.a lib/tar/libtar.a "${STAGE}/lib/"
+          cp lib/std.h lib/vdso.h "${STAGE}/include/"
+          cp lib/syscall/syscall.h "${STAGE}/include/syscall/"
+          cp lib/json/json.h "${STAGE}/include/json/"
+          cp lib/sha/sha256.h "${STAGE}/include/sha/"
+          cp lib/tar/gzip.h lib/tar/tar.h "${STAGE}/include/tar/"
+          cp LICENSE README.md "${STAGE}/"
+
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oyuha-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
