@@ -377,7 +377,8 @@ static int parse_http_headers(const char *hdr_path, char **out_www_auth) {
             llen--;
         }
 
-        if (llen >= 12 && starts_with_ci(line, "HTTP/")) {
+        /* HTTP/2 status lines (e.g. "HTTP/2 401") are only 10 bytes */
+        if (llen >= 10 && starts_with_ci(line, "HTTP/")) {
             unsigned long sp = 0;
             while (sp < llen && line[sp] != ' ') sp++;
             while (sp < llen && line[sp] == ' ') sp++;
@@ -732,7 +733,14 @@ int pull_image(const struct oyuha_image_ref *ref, const char *cache_dir, const c
         status = http_get(tool, url, tmp_body, tmp_hdr, ACCEPT_MANIFEST, token, &www_auth);
     }
     if (status != 200) {
-        log_err("[oyuha] failed to fetch manifest\n");
+        char sbuf[16];
+        sbuf[0] = (char)('0' + ((status / 100) % 10));
+        sbuf[1] = (char)('0' + ((status / 10) % 10));
+        sbuf[2] = (char)('0' + (status % 10));
+        sbuf[3] = '\0';
+        log_err("[oyuha] failed to fetch manifest (HTTP ");
+        log_err(sbuf);
+        log_err(")\n");
         goto out;
     }
 
