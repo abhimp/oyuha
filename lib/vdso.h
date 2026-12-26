@@ -170,7 +170,8 @@ struct vdso {
     const unsigned int        *gnu_hash; /* DT_GNU_HASH (optional) */
 };
 
-static inline int vdso_streq(const char *a, const char *b) {
+static inline int vdso_streq(const char *a, const char *b)
+{
     while (*a && *b && *a == *b) {
         a++;
         b++;
@@ -178,7 +179,8 @@ static inline int vdso_streq(const char *a, const char *b) {
     return *a == *b;
 }
 
-static inline unsigned long vdso_sysv_hash(const char *s) {
+static inline unsigned long vdso_sysv_hash(const char *s)
+{
     unsigned long h = 0;
     while (*s) {
         unsigned long g;
@@ -192,7 +194,8 @@ static inline unsigned long vdso_sysv_hash(const char *s) {
     return h;
 }
 
-static inline unsigned int vdso_gnu_hash(const char *s) {
+static inline unsigned int vdso_gnu_hash(const char *s)
+{
     unsigned int h = 5381;
     while (*s) {
         h = (h << 5) + h + (unsigned char)*s++;
@@ -200,7 +203,8 @@ static inline unsigned int vdso_gnu_hash(const char *s) {
     return h;
 }
 
-static inline int vdso_sym_usable(const struct vdso_elf_sym *sym) {
+static inline int vdso_sym_usable(const struct vdso_elf_sym *sym)
+{
     unsigned char bind = (unsigned char)(sym->st_info >> 4);
     return sym->st_shndx != VDSO_SHN_UNDEF &&
            sym->st_value != 0 &&
@@ -211,7 +215,8 @@ static inline int vdso_sym_usable(const struct vdso_elf_sym *sym) {
  * Walk the initial process stack (argc, argv..., NULL, envp..., NULL, auxv...)
  * and return the value of the requested auxiliary vector entry, or 0 if absent.
  */
-static inline unsigned long vdso_getauxval(const unsigned long *sp, unsigned long type) {
+static inline unsigned long vdso_getauxval(const unsigned long *sp, unsigned long type)
+{
     unsigned long argc = sp[0];
     const unsigned long *p = sp + 1 + argc + 1; /* skip argc, argv[], NULL */
     while (*p != 0) {
@@ -227,7 +232,8 @@ static inline unsigned long vdso_getauxval(const unsigned long *sp, unsigned lon
     return 0;
 }
 
-static inline const void *vdso_find_ehdr(const unsigned long *sp) {
+static inline const void *vdso_find_ehdr(const unsigned long *sp)
+{
     return (const void *)vdso_getauxval(sp, VDSO_AT_SYSINFO_EHDR);
 }
 
@@ -235,7 +241,8 @@ static inline const void *vdso_find_ehdr(const unsigned long *sp) {
  * Parse the in-memory vDSO ELF header into `v`.
  * Returns 0 on success, -1 on invalid or incomplete vDSO metadata.
  */
-static inline int vdso_init(struct vdso *v, const void *ehdr_ptr) {
+static inline int vdso_init(struct vdso *v, const void *ehdr_ptr)
+{
     const struct vdso_elf_ehdr *ehdr;
     const unsigned char *base;
     const struct vdso_elf_phdr *ph;
@@ -319,7 +326,8 @@ static inline int vdso_init(struct vdso *v, const void *ehdr_ptr) {
  * Uses DT_GNU_HASH when available, falling back to SysV DT_HASH.
  * Returns the symbol's runtime address, or NULL if not found.
  */
-static inline void *vdso_sym(const struct vdso *v, const char *name) {
+static inline void *vdso_sym(const struct vdso *v, const char *name)
+{
     if (!v || !name || !v->symtab || !v->strtab) {
         return (void *)0;
     }

@@ -43,7 +43,8 @@
 #define SYS_unshare    272
 #define SYS_dup3       292
 
-long syscall0(long num) {
+long syscall0(long num)
+{
     long ret;
     __asm__ volatile (
         "syscall"
@@ -54,7 +55,8 @@ long syscall0(long num) {
     return ret;
 }
 
-long syscall1(long num, long a1) {
+long syscall1(long num, long a1)
+{
     long ret;
     __asm__ volatile (
         "syscall"
@@ -65,7 +67,8 @@ long syscall1(long num, long a1) {
     return ret;
 }
 
-long syscall2(long num, long a1, long a2) {
+long syscall2(long num, long a1, long a2)
+{
     long ret;
     __asm__ volatile (
         "syscall"
@@ -76,7 +79,8 @@ long syscall2(long num, long a1, long a2) {
     return ret;
 }
 
-long syscall3(long num, long a1, long a2, long a3) {
+long syscall3(long num, long a1, long a2, long a3)
+{
     long ret;
     __asm__ volatile (
         "syscall"
@@ -87,7 +91,8 @@ long syscall3(long num, long a1, long a2, long a3) {
     return ret;
 }
 
-long syscall4(long num, long a1, long a2, long a3, long a4) {
+long syscall4(long num, long a1, long a2, long a3, long a4)
+{
     long ret;
     register long r10 __asm__("r10") = a4;
     __asm__ volatile (
@@ -99,7 +104,8 @@ long syscall4(long num, long a1, long a2, long a3, long a4) {
     return ret;
 }
 
-long syscall5(long num, long a1, long a2, long a3, long a4, long a5) {
+long syscall5(long num, long a1, long a2, long a3, long a4, long a5)
+{
     long ret;
     register long r10 __asm__("r10") = a4;
     register long r8  __asm__("r8")  = a5;
@@ -113,7 +119,8 @@ long syscall5(long num, long a1, long a2, long a3, long a4, long a5) {
 }
 
 long syscall6(long num, long a1, long a2, long a3,
-              long a4, long a5, long a6) {
+              long a4, long a5, long a6)
+{
     long ret;
     register long r10 __asm__("r10") = a4;
     register long r8  __asm__("r8")  = a5;

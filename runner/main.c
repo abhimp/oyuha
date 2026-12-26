@@ -23,7 +23,8 @@
 #define NET_HOST 0
 #define NET_NONE 1
 
-static int streq(const char *a, const char *b) {
+static int streq(const char *a, const char *b)
+{
     while (*a && *b && *a == *b) {
         a++;
         b++;
@@ -31,7 +32,8 @@ static int streq(const char *a, const char *b) {
     return *a == *b;
 }
 
-static int starts_with(const char *s, const char *prefix) {
+static int starts_with(const char *s, const char *prefix)
+{
     while (*prefix) {
         if (*s++ != *prefix++) {
             return 0;
@@ -40,7 +42,8 @@ static int starts_with(const char *s, const char *prefix) {
     return 1;
 }
 
-static void eprint(const char *s) {
+static void eprint(const char *s)
+{
     unsigned long len = cstr_len(s);
     unsigned long written = 0;
     while (written < len) {
@@ -52,7 +55,8 @@ static void eprint(const char *s) {
     }
 }
 
-static void eprint_long(long v) {
+static void eprint_long(long v)
+{
     char buf[32];
     unsigned long u;
     unsigned long i = sizeof(buf) - 1;
@@ -76,7 +80,8 @@ static void eprint_long(long v) {
     eprint(buf + i);
 }
 
-static char *join_path(const char *dir, const char *rel) {
+static char *join_path(const char *dir, const char *rel)
+{
     unsigned long dlen = cstr_len(dir);
     unsigned long rlen = cstr_len(rel);
     int need_slash = (dlen > 0 && dir[dlen - 1] != '/' && rlen > 0 && rel[0] != '/');
@@ -92,7 +97,8 @@ static char *join_path(const char *dir, const char *rel) {
     return out;
 }
 
-static char *str_dup(const char *s) {
+static char *str_dup(const char *s)
+{
     unsigned long len = cstr_len(s);
     char *out = (char *)malloc(len + 1);
     unsigned long i;
@@ -106,7 +112,8 @@ static char *str_dup(const char *s) {
     return out;
 }
 
-static int write_proc_file(const char *path, const char *data) {
+static int write_proc_file(const char *path, const char *data)
+{
     long fd = open(path, O_WRONLY, 0);
     unsigned long len = cstr_len(data);
     long n;
@@ -118,7 +125,8 @@ static int write_proc_file(const char *path, const char *data) {
     return (n == (long)len) ? 0 : -1;
 }
 
-static unsigned long fmt_ulong(char *buf, unsigned long v) {
+static unsigned long fmt_ulong(char *buf, unsigned long v)
+{
     char tmp[32];
     unsigned long i = 0, j;
     if (v == 0) {
@@ -135,7 +143,8 @@ static unsigned long fmt_ulong(char *buf, unsigned long v) {
     return i;
 }
 
-static int write_id_map(const char *path, unsigned long host_id) {
+static int write_id_map(const char *path, unsigned long host_id)
+{
     char buf[64];
     unsigned long pos = 0;
     buf[pos++] = '0';
@@ -148,7 +157,8 @@ static int write_id_map(const char *path, unsigned long host_id) {
     return write_proc_file(path, buf);
 }
 
-static int bring_up_loopback(void) {
+static int bring_up_loopback(void)
+{
     /* Linux struct ifreq: ifr_name[16] at offset 0, short ifr_flags at offset 16 */
     unsigned char ifr[64];
     unsigned long i;
@@ -182,11 +192,13 @@ static int bring_up_loopback(void) {
     return 0;
 }
 
-static void mkdir_ignore_exist(const char *path, long mode) {
+static void mkdir_ignore_exist(const char *path, long mode)
+{
     (void)sys_mkdirat(AT_FDCWD, path, mode);
 }
 
-static void ensure_empty_file(const char *path) {
+static void ensure_empty_file(const char *path)
+{
     long fd;
     (void)sys_unlinkat(AT_FDCWD, path, 0);
     fd = create(path, 0644);
@@ -195,7 +207,8 @@ static void ensure_empty_file(const char *path) {
     }
 }
 
-static void setup_mounts(const char *rootfs) {
+static void setup_mounts(const char *rootfs)
+{
     static const char *const devs[] = {
         "null", "zero", "full", "random", "urandom", "tty", (const char *)0
     };
@@ -274,7 +287,8 @@ static void setup_mounts(const char *rootfs) {
     free(p_ptmx);
 }
 
-static char *read_file_all(const char *path, unsigned long *out_len) {
+static char *read_file_all(const char *path, unsigned long *out_len)
+{
     long fd = open(path, O_RDONLY, 0);
     long sz;
     char *buf;
@@ -309,7 +323,8 @@ static char *read_file_all(const char *path, unsigned long *out_len) {
     return buf;
 }
 
-static int has_env_key(char **envp, unsigned long env_len, const char *key) {
+static int has_env_key(char **envp, unsigned long env_len, const char *key)
+{
     unsigned long klen = cstr_len(key);
     unsigned long i;
     for (i = 0; i < env_len; i++) {
@@ -323,7 +338,8 @@ static int has_env_key(char **envp, unsigned long env_len, const char *key) {
     return 0;
 }
 
-static const char *get_env_val(char **envp, unsigned long env_len, const char *key) {
+static const char *get_env_val(char **envp, unsigned long env_len, const char *key)
+{
     unsigned long klen = cstr_len(key);
     unsigned long i;
     for (i = 0; i < env_len; i++) {
@@ -337,7 +353,8 @@ static const char *get_env_val(char **envp, unsigned long env_len, const char *k
     return (const char *)0;
 }
 
-static const char *host_env_val(const char *key) {
+static const char *host_env_val(const char *key)
+{
     char **hep = std_envp();
     unsigned long klen = cstr_len(key);
     if (!hep) {
@@ -355,7 +372,8 @@ static const char *host_env_val(const char *key) {
     return (const char *)0;
 }
 
-static char *default_cache_dir(void) {
+static char *default_cache_dir(void)
+{
     const char *xdg = host_env_val("XDG_CACHE_HOME");
     const char *home;
     if (xdg && xdg[0] != '\0') {
@@ -368,7 +386,8 @@ static char *default_cache_dir(void) {
     return str_dup("/tmp/oyuha-cache");
 }
 
-static void push_str(char ***arr, unsigned long *len, unsigned long *cap, char *s) {
+static void push_str(char ***arr, unsigned long *len, unsigned long *cap, char *s)
+{
     if (*len + 1 >= *cap) {
         unsigned long ncap = (*cap == 0) ? 16 : (*cap * 2);
         char **na = (char **)realloc(*arr, ncap * sizeof(char *));
@@ -383,7 +402,8 @@ static void push_str(char ***arr, unsigned long *len, unsigned long *cap, char *
     (*arr)[*len] = (char *)0;
 }
 
-static int exec_in_path(char *const argv[], char *const envp[], const char *path_env) {
+static int exec_in_path(char *const argv[], char *const envp[], const char *path_env)
+{
     const char *prog = argv[0];
     unsigned long i;
     int saw_eacces = 0;
@@ -440,16 +460,13 @@ static int exec_in_path(char *const argv[], char *const envp[], const char *path
     return saw_eacces ? 126 : 127;
 }
 
-static int path_exists(const char *path) {
-    long fd = open(path, O_RDONLY, 0);
-    if (fd >= 0) {
-        (void)close(fd);
-        return 1;
-    }
-    return 0;
+static int path_exists(const char *path)
+{
+    return sys_faccessat(AT_FDCWD, path, F_OK, 0) == 0;
 }
 
-static void print_usage(int fd) {
+static void print_usage(int fd)
+{
     const char *msg =
         "usage:\n"
         "  oyuha [options] <image|rootfs_dir> [cmd [args...]]\n"
@@ -473,7 +490,8 @@ static void print_usage(int fd) {
 }
 
 static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
-                      const char *config_path, int cmd_argc, char **cmd_in) {
+                      const char *config_path, int cmd_argc, char **cmd_in)
+{
     char **envp = (char **)0;
     unsigned long env_len = 0, env_cap = 0;
     char **cmd_argv = (char **)0;
@@ -648,7 +666,8 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
     return 128 + (status & 0x7F);
 }
 
-int main(void) {
+int main(void)
+{
     int argc = std_argc();
     char **argv = std_argv();
     int i = 1;

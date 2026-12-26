@@ -9,6 +9,7 @@
 /* Special directory fd and flags for *at() syscalls */
 #define AT_FDCWD     (-100)
 #define AT_REMOVEDIR 0x200
+#define F_OK         0
 #define X_OK         1
 
 /* Memory protection & mapping flags for sys_mmap */

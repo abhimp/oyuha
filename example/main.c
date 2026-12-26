@@ -1,6 +1,7 @@
 #include <std.h>
 
-int main(void) {
+int main(void)
+{
     unsigned long now;
 
     if (print_str("Hello, world! (no libc)\n") < 0) {

@@ -41,7 +41,8 @@
 #define SYS_mmap       222
 #define SYS_wait4      260
 
-long syscall0(long num) {
+long syscall0(long num)
+{
     register long x8 __asm__("x8") = num;
     register long x0 __asm__("x0");
     __asm__ volatile (
@@ -53,7 +54,8 @@ long syscall0(long num) {
     return x0;
 }
 
-long syscall1(long num, long a1) {
+long syscall1(long num, long a1)
+{
     register long x8 __asm__("x8") = num;
     register long x0 __asm__("x0") = a1;
     __asm__ volatile (
@@ -65,7 +67,8 @@ long syscall1(long num, long a1) {
     return x0;
 }
 
-long syscall2(long num, long a1, long a2) {
+long syscall2(long num, long a1, long a2)
+{
     register long x8 __asm__("x8") = num;
     register long x0 __asm__("x0") = a1;
     register long x1 __asm__("x1") = a2;
@@ -78,7 +81,8 @@ long syscall2(long num, long a1, long a2) {
     return x0;
 }
 
-long syscall3(long num, long a1, long a2, long a3) {
+long syscall3(long num, long a1, long a2, long a3)
+{
     register long x8 __asm__("x8") = num;
     register long x0 __asm__("x0") = a1;
     register long x1 __asm__("x1") = a2;
@@ -92,7 +96,8 @@ long syscall3(long num, long a1, long a2, long a3) {
     return x0;
 }
 
-long syscall4(long num, long a1, long a2, long a3, long a4) {
+long syscall4(long num, long a1, long a2, long a3, long a4)
+{
     register long x8 __asm__("x8") = num;
     register long x0 __asm__("x0") = a1;
     register long x1 __asm__("x1") = a2;
@@ -107,7 +112,8 @@ long syscall4(long num, long a1, long a2, long a3, long a4) {
     return x0;
 }
 
-long syscall5(long num, long a1, long a2, long a3, long a4, long a5) {
+long syscall5(long num, long a1, long a2, long a3, long a4, long a5)
+{
     register long x8 __asm__("x8") = num;
     register long x0 __asm__("x0") = a1;
     register long x1 __asm__("x1") = a2;
@@ -124,7 +130,8 @@ long syscall5(long num, long a1, long a2, long a3, long a4, long a5) {
 }
 
 long syscall6(long num, long a1, long a2, long a3,
-                            long a4, long a5, long a6) {
+                            long a4, long a5, long a6)
+{
     register long x8 __asm__("x8") = num;
     register long x0 __asm__("x0") = a1;
     register long x1 __asm__("x1") = a2;

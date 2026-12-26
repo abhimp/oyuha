@@ -10,22 +10,26 @@ struct json_parser {
     int depth;
 };
 
-static int is_ws(char c) {
+static int is_ws(char c)
+{
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-static int is_digit(char c) {
+static int is_digit(char c)
+{
     return c >= '0' && c <= '9';
 }
 
-static int hex_val(char c) {
+static int hex_val(char c)
+{
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
 
-static int json_streq_n(const char *a, unsigned long alen, const char *b) {
+static int json_streq_n(const char *a, unsigned long alen, const char *b)
+{
     unsigned long i = 0;
     while (i < alen && b[i] != '\0') {
         if (a[i] != b[i]) {
@@ -36,13 +40,15 @@ static int json_streq_n(const char *a, unsigned long alen, const char *b) {
     return i == alen && b[i] == '\0';
 }
 
-static void skip_ws(struct json_parser *p) {
+static void skip_ws(struct json_parser *p)
+{
     while (p->pos < p->len && is_ws(p->src[p->pos])) {
         p->pos++;
     }
 }
 
-static struct json_value *new_val(enum json_type type) {
+static struct json_value *new_val(enum json_type type)
+{
     struct json_value *v = (struct json_value *)calloc(1, sizeof(struct json_value));
     if (v) {
         v->type = type;
@@ -50,7 +56,8 @@ static struct json_value *new_val(enum json_type type) {
     return v;
 }
 
-static int buf_append(char **buf, unsigned long *len, unsigned long *cap, char ch) {
+static int buf_append(char **buf, unsigned long *len, unsigned long *cap, char ch)
+{
     if (*len + 1 >= *cap) {
         unsigned long ncap = (*cap == 0) ? 32 : (*cap * 2);
         char *nb;
@@ -68,7 +75,8 @@ static int buf_append(char **buf, unsigned long *len, unsigned long *cap, char c
     return 0;
 }
 
-static int append_utf8(char **buf, unsigned long *len, unsigned long *cap, unsigned long cp) {
+static int append_utf8(char **buf, unsigned long *len, unsigned long *cap, unsigned long cp)
+{
     if (cp <= 0x7FUL) {
         return buf_append(buf, len, cap, (char)cp);
     }
@@ -90,7 +98,8 @@ static int append_utf8(char **buf, unsigned long *len, unsigned long *cap, unsig
     return -1;
 }
 
-static int parse_hex4(struct json_parser *p, unsigned long *out) {
+static int parse_hex4(struct json_parser *p, unsigned long *out)
+{
     unsigned long val = 0;
     int i;
     if (p->pos + 4 > p->len) {
@@ -108,7 +117,8 @@ static int parse_hex4(struct json_parser *p, unsigned long *out) {
     return 0;
 }
 
-static int parse_raw_string(struct json_parser *p, char **out_ptr, unsigned long *out_len) {
+static int parse_raw_string(struct json_parser *p, char **out_ptr, unsigned long *out_len)
+{
     char *buf = (char *)0;
     unsigned long len = 0;
     unsigned long cap = 0;
@@ -187,7 +197,8 @@ fail:
 static struct json_value *parse_value(struct json_parser *p);
 
 static struct json_value *parse_literal(struct json_parser *p, const char *lit,
-                                        enum json_type type, int bval) {
+                                        enum json_type type, int bval)
+{
     unsigned long i = 0;
     struct json_value *v;
     while (lit[i] != '\0') {
@@ -207,7 +218,8 @@ static struct json_value *parse_literal(struct json_parser *p, const char *lit,
     return v;
 }
 
-static struct json_value *parse_number(struct json_parser *p) {
+static struct json_value *parse_number(struct json_parser *p)
+{
     unsigned long start = p->pos;
     unsigned long nlen;
     unsigned long i;
@@ -273,7 +285,8 @@ static struct json_value *parse_number(struct json_parser *p) {
     return v;
 }
 
-static struct json_value *parse_string(struct json_parser *p) {
+static struct json_value *parse_string(struct json_parser *p)
+{
     char *s = (char *)0;
     unsigned long slen = 0;
     struct json_value *v;
@@ -291,7 +304,8 @@ static struct json_value *parse_string(struct json_parser *p) {
     return v;
 }
 
-static struct json_value *parse_array(struct json_parser *p) {
+static struct json_value *parse_array(struct json_parser *p)
+{
     struct json_value *arr;
 
     if (p->depth >= JSON_MAX_DEPTH) {
@@ -360,7 +374,8 @@ fail:
     return (struct json_value *)0;
 }
 
-static struct json_value *parse_object(struct json_parser *p) {
+static struct json_value *parse_object(struct json_parser *p)
+{
     struct json_value *obj;
 
     if (p->depth >= JSON_MAX_DEPTH) {
@@ -470,7 +485,8 @@ fail:
     return (struct json_value *)0;
 }
 
-static struct json_value *parse_value(struct json_parser *p) {
+static struct json_value *parse_value(struct json_parser *p)
+{
     skip_ws(p);
     if (p->pos >= p->len) {
         return (struct json_value *)0;
@@ -490,7 +506,8 @@ static struct json_value *parse_value(struct json_parser *p) {
     }
 }
 
-struct json_value *json_parse(const char *src, unsigned long len) {
+struct json_value *json_parse(const char *src, unsigned long len)
+{
     struct json_parser p;
     struct json_value *root;
 
@@ -517,7 +534,8 @@ struct json_value *json_parse(const char *src, unsigned long len) {
     return root;
 }
 
-void json_free(struct json_value *val) {
+void json_free(struct json_value *val)
+{
     unsigned long i;
     if (!val) {
         return;
@@ -551,7 +569,8 @@ void json_free(struct json_value *val) {
     free(val);
 }
 
-const struct json_value *json_get(const struct json_value *obj, const char *key) {
+const struct json_value *json_get(const struct json_value *obj, const char *key)
+{
     unsigned long i;
     if (!obj || obj->type != JSON_OBJECT || !key) {
         return (const struct json_value *)0;
@@ -564,7 +583,8 @@ const struct json_value *json_get(const struct json_value *obj, const char *key)
     return (const struct json_value *)0;
 }
 
-const char *json_get_str(const struct json_value *obj, const char *key) {
+const char *json_get_str(const struct json_value *obj, const char *key)
+{
     const struct json_value *v = json_get(obj, key);
     if (!v || v->type != JSON_STRING) {
         return (const char *)0;
@@ -572,14 +592,16 @@ const char *json_get_str(const struct json_value *obj, const char *key) {
     return v->v.str.ptr;
 }
 
-const struct json_value *json_at(const struct json_value *arr, unsigned long idx) {
+const struct json_value *json_at(const struct json_value *arr, unsigned long idx)
+{
     if (!arr || arr->type != JSON_ARRAY || idx >= arr->v.arr.len) {
         return (const struct json_value *)0;
     }
     return arr->v.arr.items[idx];
 }
 
-int json_to_long(const struct json_value *val, long *out) {
+int json_to_long(const struct json_value *val, long *out)
+{
     const char *s;
     unsigned long i = 0;
     unsigned long acc = 0;

@@ -25,7 +25,8 @@ struct tar_header {
     char pad[12];
 };
 
-static int is_zero_block(const unsigned char *b) {
+static int is_zero_block(const unsigned char *b)
+{
     unsigned long i;
     for (i = 0; i < TAR_BLOCK_SIZE; i++) {
         if (b[i] != 0) {
@@ -35,7 +36,8 @@ static int is_zero_block(const unsigned char *b) {
     return 1;
 }
 
-static int parse_octal(const char *s, unsigned long max_len, unsigned long *out) {
+static int parse_octal(const char *s, unsigned long max_len, unsigned long *out)
+{
     unsigned long i = 0;
     unsigned long val = 0;
     int saw_digit = 0;
@@ -60,7 +62,8 @@ static int parse_octal(const char *s, unsigned long max_len, unsigned long *out)
     return 0;
 }
 
-static int parse_size_field(const unsigned char *s, unsigned long max_len, unsigned long *out) {
+static int parse_size_field(const unsigned char *s, unsigned long max_len, unsigned long *out)
+{
     /* GNU base-256 encoding when high bit of first byte is set */
     if (s[0] & 0x80) {
         unsigned long val = 0;
@@ -81,7 +84,8 @@ static int parse_size_field(const unsigned char *s, unsigned long max_len, unsig
     return parse_octal((const char *)s, max_len, out);
 }
 
-static int verify_checksum(const unsigned char *hdr_bytes) {
+static int verify_checksum(const unsigned char *hdr_bytes)
+{
     unsigned long expected;
     unsigned long sum_u = 0;
     long sum_s = 0;
@@ -102,7 +106,8 @@ static int verify_checksum(const unsigned char *hdr_bytes) {
     return expected == sum_u || (long)expected == sum_s;
 }
 
-static unsigned long str_len_n(const char *s, unsigned long max_len) {
+static unsigned long str_len_n(const char *s, unsigned long max_len)
+{
     unsigned long i = 0;
     while (i < max_len && s[i] != '\0') {
         i++;
@@ -110,7 +115,8 @@ static unsigned long str_len_n(const char *s, unsigned long max_len) {
     return i;
 }
 
-static char *dup_bytes(const char *src, unsigned long len) {
+static char *dup_bytes(const char *src, unsigned long len)
+{
     char *p = (char *)malloc(len + 1);
     unsigned long i;
     if (!p) {
@@ -123,7 +129,8 @@ static char *dup_bytes(const char *src, unsigned long len) {
     return p;
 }
 
-static int parse_decimal(const char *s, unsigned long len, unsigned long *out) {
+static int parse_decimal(const char *s, unsigned long len, unsigned long *out)
+{
     unsigned long i;
     unsigned long val = 0;
     if (len == 0) {
@@ -144,7 +151,8 @@ static int parse_decimal(const char *s, unsigned long len, unsigned long *out) {
     return 0;
 }
 
-static int mem_eq(const char *a, const char *b, unsigned long len) {
+static int mem_eq(const char *a, const char *b, unsigned long len)
+{
     unsigned long i;
     for (i = 0; i < len; i++) {
         if (a[i] != b[i]) {
@@ -156,7 +164,8 @@ static int mem_eq(const char *a, const char *b, unsigned long len) {
 
 static int parse_pax_records(const unsigned char *data, unsigned long len,
                              char **pax_path, char **pax_link,
-                             unsigned long *pax_size, int *has_pax_size) {
+                             unsigned long *pax_size, int *has_pax_size)
+{
     unsigned long pos = 0;
     while (pos < len) {
         unsigned long sp = pos;
@@ -215,7 +224,8 @@ static int parse_pax_records(const unsigned char *data, unsigned long len,
 }
 
 static char *join_prefix_name(const char *prefix, unsigned long plen,
-                              const char *name, unsigned long nlen) {
+                              const char *name, unsigned long nlen)
+{
     char *out;
     unsigned long i;
     if (plen == 0) {
@@ -236,7 +246,8 @@ static char *join_prefix_name(const char *prefix, unsigned long plen,
     return out;
 }
 
-int tar_iterate(const void *data, unsigned long len, tar_entry_cb cb, void *user) {
+int tar_iterate(const void *data, unsigned long len, tar_entry_cb cb, void *user)
+{
     const unsigned char *buf = (const unsigned char *)data;
     unsigned long pos = 0;
     char *gnu_longname = (char *)0;
@@ -396,7 +407,8 @@ done:
 #define ERR_ENOENT (-2)
 #define ERR_EISDIR (-21)
 
-static const char *sanitize_rel_path(const char *name) {
+static const char *sanitize_rel_path(const char *name)
+{
     while (name[0] == '.' && name[1] == '/') {
         name += 2;
     }
@@ -422,7 +434,8 @@ static const char *sanitize_rel_path(const char *name) {
     return name;
 }
 
-static char *join_path(const char *dir, const char *rel) {
+static char *join_path(const char *dir, const char *rel)
+{
     unsigned long dlen = cstr_len(dir);
     unsigned long rlen = cstr_len(rel);
     int need_slash = (dlen > 0 && dir[dlen - 1] != '/' && rlen > 0);
@@ -438,7 +451,8 @@ static char *join_path(const char *dir, const char *rel) {
     return out;
 }
 
-static int mkdir_p(char *path) {
+static int mkdir_p(char *path)
+{
     unsigned long i;
     long r;
     for (i = 1; path[i] != '\0'; i++) {
@@ -458,7 +472,8 @@ static int mkdir_p(char *path) {
     return TAR_OK;
 }
 
-static int ensure_parent_dir(char *full_path) {
+static int ensure_parent_dir(char *full_path)
+{
     unsigned long len = cstr_len(full_path);
     unsigned long slash = len;
     while (slash > 0 && full_path[slash - 1] != '/') {
@@ -475,7 +490,8 @@ static int ensure_parent_dir(char *full_path) {
     }
 }
 
-static int write_all(long fd, const unsigned char *data, unsigned long len) {
+static int write_all(long fd, const unsigned char *data, unsigned long len)
+{
     unsigned long written = 0;
     while (written < len) {
         long n = write(fd, data + written, len - written);
@@ -487,7 +503,8 @@ static int write_all(long fd, const unsigned char *data, unsigned long len) {
     return TAR_OK;
 }
 
-static int starts_with(const char *s, const char *prefix) {
+static int starts_with(const char *s, const char *prefix)
+{
     while (*prefix) {
         if (*s++ != *prefix++) {
             return 0;
@@ -496,7 +513,8 @@ static int starts_with(const char *s, const char *prefix) {
     return 1;
 }
 
-static int extract_cb(const struct tar_entry *e, void *user) {
+static int extract_cb(const struct tar_entry *e, void *user)
+{
     const char *dest_dir = (const char *)user;
     const char *rel = sanitize_rel_path(e->name);
     char *full;
@@ -623,7 +641,8 @@ static int extract_cb(const struct tar_entry *e, void *user) {
     return rc;
 }
 
-int tar_extract(const void *data, unsigned long len, const char *dest_dir) {
+int tar_extract(const void *data, unsigned long len, const char *dest_dir)
+{
     char *root;
     int rc;
     if (!data || !dest_dir || dest_dir[0] == '\0') {
@@ -641,7 +660,8 @@ int tar_extract(const void *data, unsigned long len, const char *dest_dir) {
     return tar_iterate(data, len, extract_cb, (void *)dest_dir);
 }
 
-int tar_extract_gzip(const void *gz_data, unsigned long gz_len, const char *dest_dir) {
+int tar_extract_gzip(const void *gz_data, unsigned long gz_len, const char *dest_dir)
+{
     unsigned char *raw = (unsigned char *)0;
     unsigned long raw_len = 0;
     int rc = gzip_decompress(gz_data, gz_len, &raw, &raw_len);
@@ -653,7 +673,8 @@ int tar_extract_gzip(const void *gz_data, unsigned long gz_len, const char *dest
     return rc;
 }
 
-int tar_extract_auto(const void *data, unsigned long len, const char *dest_dir) {
+int tar_extract_auto(const void *data, unsigned long len, const char *dest_dir)
+{
     if (gzip_is_gzip(data, len)) {
         return tar_extract_gzip(data, len, dest_dir);
     }

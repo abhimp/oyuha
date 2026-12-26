@@ -20,25 +20,29 @@ static const unsigned int K[64] = {
     0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U
 };
 
-static unsigned int rotr(unsigned int x, unsigned int n) {
+static unsigned int rotr(unsigned int x, unsigned int n)
+{
     return (x >> n) | (x << (32U - n));
 }
 
-static unsigned int load_be32(const unsigned char *p) {
+static unsigned int load_be32(const unsigned char *p)
+{
     return ((unsigned int)p[0] << 24) |
            ((unsigned int)p[1] << 16) |
            ((unsigned int)p[2] << 8)  |
            ((unsigned int)p[3]);
 }
 
-static void store_be32(unsigned char *p, unsigned int v) {
+static void store_be32(unsigned char *p, unsigned int v)
+{
     p[0] = (unsigned char)(v >> 24);
     p[1] = (unsigned char)(v >> 16);
     p[2] = (unsigned char)(v >> 8);
     p[3] = (unsigned char)(v);
 }
 
-static void sha256_compress(struct sha256_ctx *ctx, const unsigned char block[64]) {
+static void sha256_compress(struct sha256_ctx *ctx, const unsigned char block[64])
+{
     unsigned int w[64];
     unsigned int a, b, c, d, e, f, g, h;
     int i;
@@ -89,7 +93,8 @@ static void sha256_compress(struct sha256_ctx *ctx, const unsigned char block[64
     ctx->state[7] += h;
 }
 
-static void add_len(struct sha256_ctx *ctx, unsigned long n) {
+static void add_len(struct sha256_ctx *ctx, unsigned long n)
+{
     unsigned int lo = (unsigned int)(n & 0xFFFFFFFFUL);
     unsigned int old_lo = ctx->len_lo;
     ctx->len_lo += lo;
@@ -102,7 +107,8 @@ static void add_len(struct sha256_ctx *ctx, unsigned long n) {
     }
 }
 
-void sha256_init(struct sha256_ctx *ctx) {
+void sha256_init(struct sha256_ctx *ctx)
+{
     ctx->state[0] = 0x6a09e667U;
     ctx->state[1] = 0xbb67ae85U;
     ctx->state[2] = 0x3c6ef372U;
@@ -116,7 +122,8 @@ void sha256_init(struct sha256_ctx *ctx) {
     ctx->buf_len = 0;
 }
 
-void sha256_update(struct sha256_ctx *ctx, const void *data, unsigned long len) {
+void sha256_update(struct sha256_ctx *ctx, const void *data, unsigned long len)
+{
     const unsigned char *p = (const unsigned char *)data;
     unsigned long i;
 
@@ -156,7 +163,8 @@ void sha256_update(struct sha256_ctx *ctx, const void *data, unsigned long len) 
     ctx->buf_len = len;
 }
 
-void sha256_final(struct sha256_ctx *ctx, unsigned char out[SHA256_DIGEST_SIZE]) {
+void sha256_final(struct sha256_ctx *ctx, unsigned char out[SHA256_DIGEST_SIZE])
+{
     unsigned int bits_lo = ctx->len_lo << 3;
     unsigned int bits_hi = (ctx->len_hi << 3) | (ctx->len_lo >> 29);
     unsigned long i;
@@ -182,14 +190,16 @@ void sha256_final(struct sha256_ctx *ctx, unsigned char out[SHA256_DIGEST_SIZE])
     }
 }
 
-void sha256_sum(const void *data, unsigned long len, unsigned char out[SHA256_DIGEST_SIZE]) {
+void sha256_sum(const void *data, unsigned long len, unsigned char out[SHA256_DIGEST_SIZE])
+{
     struct sha256_ctx ctx;
     sha256_init(&ctx);
     sha256_update(&ctx, data, len);
     sha256_final(&ctx, out);
 }
 
-void sha256_hex(const unsigned char digest[SHA256_DIGEST_SIZE], char out[SHA256_HEX_SIZE]) {
+void sha256_hex(const unsigned char digest[SHA256_DIGEST_SIZE], char out[SHA256_HEX_SIZE])
+{
     static const char hex[] = "0123456789abcdef";
     unsigned long i;
     for (i = 0; i < SHA256_DIGEST_SIZE; i++) {

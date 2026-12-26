@@ -43,7 +43,8 @@
 #define SYS_dup3       330
 #define SYS_socket     359
 
-long syscall0(long num) {
+long syscall0(long num)
+{
     long ret;
     __asm__ volatile (
         "int $0x80"
@@ -54,7 +55,8 @@ long syscall0(long num) {
     return ret;
 }
 
-long syscall1(long num, long a1) {
+long syscall1(long num, long a1)
+{
     long ret;
 #if defined(__PIC__)
     __asm__ volatile (
@@ -76,7 +78,8 @@ long syscall1(long num, long a1) {
     return ret;
 }
 
-long syscall2(long num, long a1, long a2) {
+long syscall2(long num, long a1, long a2)
+{
     long ret;
 #if defined(__PIC__)
     __asm__ volatile (
@@ -98,7 +101,8 @@ long syscall2(long num, long a1, long a2) {
     return ret;
 }
 
-long syscall3(long num, long a1, long a2, long a3) {
+long syscall3(long num, long a1, long a2, long a3)
+{
     long ret;
 #if defined(__PIC__)
     __asm__ volatile (
@@ -120,7 +124,8 @@ long syscall3(long num, long a1, long a2, long a3) {
     return ret;
 }
 
-long syscall4(long num, long a1, long a2, long a3, long a4) {
+long syscall4(long num, long a1, long a2, long a3, long a4)
+{
     long ret;
 #if defined(__PIC__)
     __asm__ volatile (
@@ -142,7 +147,8 @@ long syscall4(long num, long a1, long a2, long a3, long a4) {
     return ret;
 }
 
-long syscall5(long num, long a1, long a2, long a3, long a4, long a5) {
+long syscall5(long num, long a1, long a2, long a3, long a4, long a5)
+{
     long ret;
 #if defined(__PIC__)
     long args[2] = { a1, num };
@@ -168,7 +174,8 @@ long syscall5(long num, long a1, long a2, long a3, long a4, long a5) {
 }
 
 long syscall6(long num, long a1, long a2, long a3,
-                            long a4, long a5, long a6) {
+                            long a4, long a5, long a6)
+{
     long ret;
     /* Save/restore both ebx and ebp via eax-indexed args[] so this works
      * cleanly under both PIC/PIE and frame-pointer builds without esp-offset

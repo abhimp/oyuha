@@ -9,7 +9,8 @@
 
 /* --- CRC-32 (IEEE 802.3, reflected polynomial 0xedb88320) --- */
 
-unsigned int crc32_update(unsigned int crc, const void *data, unsigned long len) {
+unsigned int crc32_update(unsigned int crc, const void *data, unsigned long len)
+{
     const unsigned char *p = (const unsigned char *)data;
     unsigned long i;
     int b;
@@ -24,11 +25,13 @@ unsigned int crc32_update(unsigned int crc, const void *data, unsigned long len)
     return ~crc;
 }
 
-unsigned int crc32_sum(const void *data, unsigned long len) {
+unsigned int crc32_sum(const void *data, unsigned long len)
+{
     return crc32_update(0U, data, len);
 }
 
-int gzip_is_gzip(const void *data, unsigned long len) {
+int gzip_is_gzip(const void *data, unsigned long len)
+{
     const unsigned char *p = (const unsigned char *)data;
     return data && len >= 2 && p[0] == 0x1f && p[1] == 0x8b;
 }
@@ -41,7 +44,8 @@ struct outbuf {
     unsigned long  cap;
 };
 
-static int outbuf_reserve(struct outbuf *ob, unsigned long extra) {
+static int outbuf_reserve(struct outbuf *ob, unsigned long extra)
+{
     unsigned long need;
     unsigned long ncap;
     unsigned char *nb;
@@ -72,7 +76,8 @@ static int outbuf_reserve(struct outbuf *ob, unsigned long extra) {
     return GZIP_OK;
 }
 
-static int outbuf_push(struct outbuf *ob, unsigned char byte) {
+static int outbuf_push(struct outbuf *ob, unsigned char byte)
+{
     if (ob->len == ob->cap) {
         int rc = outbuf_reserve(ob, 1);
         if (rc != GZIP_OK) {
@@ -93,7 +98,8 @@ struct bit_reader {
     int           bitcnt;
 };
 
-static int read_bits(struct bit_reader *br, int need, unsigned int *out) {
+static int read_bits(struct bit_reader *br, int need, unsigned int *out)
+{
     unsigned int val = br->bitbuf;
     while (br->bitcnt < need) {
         if (br->in_pos >= br->in_len) {
@@ -108,7 +114,8 @@ static int read_bits(struct bit_reader *br, int need, unsigned int *out) {
     return GZIP_OK;
 }
 
-static void align_byte(struct bit_reader *br) {
+static void align_byte(struct bit_reader *br)
+{
     br->bitbuf = 0;
     br->bitcnt = 0;
 }
@@ -121,7 +128,8 @@ struct huff {
 };
 
 /* Returns 0 (complete), >0 (incomplete), or <0 (oversubscribed). */
-static int huff_build(struct huff *h, const short *lengths, int n) {
+static int huff_build(struct huff *h, const short *lengths, int n)
+{
     int offs[MAXBITS + 1];
     int len;
     int sym;
@@ -162,7 +170,8 @@ static int huff_build(struct huff *h, const short *lengths, int n) {
     return left;
 }
 
-static int huff_decode(struct bit_reader *br, const struct huff *h, int *out_sym) {
+static int huff_decode(struct bit_reader *br, const struct huff *h, int *out_sym)
+{
     int len;
     int code = 0;
     int first = 0;
@@ -225,7 +234,8 @@ static const short code_order[19] = {
 
 static int decode_codes(struct bit_reader *br, struct outbuf *ob,
                         unsigned long base_out,
-                        const struct huff *lencode, const struct huff *distcode) {
+                        const struct huff *lencode, const struct huff *distcode)
+{
     for (;;) {
         int sym;
         int rc = huff_decode(br, lencode, &sym);
@@ -293,7 +303,8 @@ static int decode_codes(struct bit_reader *br, struct outbuf *ob,
     }
 }
 
-static int decode_stored(struct bit_reader *br, struct outbuf *ob) {
+static int decode_stored(struct bit_reader *br, struct outbuf *ob)
+{
     unsigned int len, nlen;
     unsigned long i;
     int rc;
@@ -323,7 +334,8 @@ static int decode_stored(struct bit_reader *br, struct outbuf *ob) {
     return GZIP_OK;
 }
 
-static int decode_fixed(struct bit_reader *br, struct outbuf *ob, unsigned long base_out) {
+static int decode_fixed(struct bit_reader *br, struct outbuf *ob, unsigned long base_out)
+{
     short lsym[FIXLCODES];
     short dsym[MAXDCODES];
     short lengths[FIXLCODES];
@@ -345,7 +357,8 @@ static int decode_fixed(struct bit_reader *br, struct outbuf *ob, unsigned long 
     return decode_codes(br, ob, base_out, &lencode, &distcode);
 }
 
-static int decode_dynamic(struct bit_reader *br, struct outbuf *ob, unsigned long base_out) {
+static int decode_dynamic(struct bit_reader *br, struct outbuf *ob, unsigned long base_out)
+{
     unsigned int nlen, ndist, ncode;
     short lengths[MAXCODES];
     short lsym[MAXLCODES];
@@ -449,7 +462,8 @@ static int decode_dynamic(struct bit_reader *br, struct outbuf *ob, unsigned lon
     return decode_codes(br, ob, base_out, &lencode, &distcode);
 }
 
-static int inflate_stream(struct bit_reader *br, struct outbuf *ob, unsigned long base_out) {
+static int inflate_stream(struct bit_reader *br, struct outbuf *ob, unsigned long base_out)
+{
     unsigned int bfinal = 0;
     do {
         unsigned int btype;
@@ -475,7 +489,8 @@ static int inflate_stream(struct bit_reader *br, struct outbuf *ob, unsigned lon
 }
 
 int deflate_inflate(const void *src, unsigned long src_len,
-                    unsigned char **out_buf, unsigned long *out_len) {
+                    unsigned char **out_buf, unsigned long *out_len)
+{
     struct bit_reader br;
     struct outbuf ob;
     int rc;
@@ -507,7 +522,8 @@ int deflate_inflate(const void *src, unsigned long src_len,
     return GZIP_OK;
 }
 
-static unsigned int load_le32(const unsigned char *p) {
+static unsigned int load_le32(const unsigned char *p)
+{
     return (unsigned int)p[0] |
            ((unsigned int)p[1] << 8) |
            ((unsigned int)p[2] << 16) |
@@ -515,7 +531,8 @@ static unsigned int load_le32(const unsigned char *p) {
 }
 
 int gzip_decompress(const void *src, unsigned long src_len,
-                    unsigned char **out_buf, unsigned long *out_len) {
+                    unsigned char **out_buf, unsigned long *out_len)
+{
     const unsigned char *in = (const unsigned char *)src;
     unsigned long pos = 0;
     struct outbuf ob;

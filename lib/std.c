@@ -7,19 +7,23 @@ static int g_argc = 0;
 static char **g_argv = (char **)0;
 static char **g_envp = (char **)0;
 
-int std_argc(void) {
+int std_argc(void)
+{
     return g_argc;
 }
 
-char **std_argv(void) {
+char **std_argv(void)
+{
     return g_argv;
 }
 
-char **std_envp(void) {
+char **std_envp(void)
+{
     return g_envp;
 }
 
-static const char *lookup_env(const char *key) {
+static const char *lookup_env(const char *key)
+{
     char **ep = g_envp;
     unsigned long klen = cstr_len(key);
     if (!ep) {
@@ -37,7 +41,8 @@ static const char *lookup_env(const char *key) {
     return (const char *)0;
 }
 
-char *find_in_path(const char *prog) {
+char *find_in_path(const char *prog)
+{
     const char *path_env;
     unsigned long plen;
     unsigned long i;
@@ -100,7 +105,8 @@ char *find_in_path(const char *prog) {
     return (char *)0;
 }
 
-int exec_cmd(char *const argv[], const char *stderr_path) {
+int exec_cmd(char *const argv[], const char *stderr_path)
+{
     char *bin;
     long pid;
     int status = 0;
@@ -144,7 +150,8 @@ int exec_cmd(char *const argv[], const char *stderr_path) {
     return 128 + (status & 0x7F);
 }
 
-int system(const char *cmd) {
+int system(const char *cmd)
+{
     char *argv[4];
     if (!cmd) {
         return 1; /* shell is assumed available */
@@ -156,35 +163,43 @@ int system(const char *cmd) {
     return exec_cmd(argv, (const char *)0);
 }
 
-long open(const char *path, long flags, long mode) {
+long open(const char *path, long flags, long mode)
+{
     return sys_openat(AT_FDCWD, path, flags, mode);
 }
 
-long create(const char *path, long mode) {
+long create(const char *path, long mode)
+{
     return open(path, O_WRONLY | O_CREAT | O_TRUNC, mode);
 }
 
-long read(long fd, void *buf, unsigned long len) {
+long read(long fd, void *buf, unsigned long len)
+{
     return sys_read(fd, buf, len);
 }
 
-long write(long fd, const void *buf, unsigned long len) {
+long write(long fd, const void *buf, unsigned long len)
+{
     return sys_write(fd, buf, len);
 }
 
-long seek(long fd, long offset, long whence) {
+long seek(long fd, long offset, long whence)
+{
     return sys_lseek(fd, offset, whence);
 }
 
-long tell(long fd) {
+long tell(long fd)
+{
     return sys_lseek(fd, 0, SEEK_CUR);
 }
 
-long close(long fd) {
+long close(long fd)
+{
     return sys_close(fd);
 }
 
-unsigned long cstr_len(const char *s) {
+unsigned long cstr_len(const char *s)
+{
     unsigned long n = 0;
     while (s[n] != '\0') {
         n++;
@@ -192,7 +207,8 @@ unsigned long cstr_len(const char *s) {
     return n;
 }
 
-long print_str(const char *s) {
+long print_str(const char *s)
+{
     unsigned long len = cstr_len(s);
     unsigned long written = 0;
     while (written < len) {
@@ -205,7 +221,8 @@ long print_str(const char *s) {
     return (long)written;
 }
 
-long print_ulong(unsigned long val) {
+long print_ulong(unsigned long val)
+{
     char buf[32];
     unsigned long i = sizeof(buf) - 1;
     buf[i] = '\0';
@@ -220,7 +237,8 @@ long print_ulong(unsigned long val) {
     return print_str(buf + i);
 }
 
-int get_unix_time(unsigned long *sec_out) {
+int get_unix_time(unsigned long *sec_out)
+{
     struct vdso_timespec ts;
     if (!g_clock_gettime || !sec_out) {
         return -1;
@@ -235,7 +253,8 @@ int get_unix_time(unsigned long *sec_out) {
 extern int main(void);
 
 __attribute__((noreturn))
-void _start_c(const unsigned long *sp) {
+void _start_c(const unsigned long *sp)
+{
     struct vdso vdso;
     const void *ehdr = vdso_find_ehdr(sp);
 

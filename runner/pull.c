@@ -23,7 +23,8 @@
 #error "Unsupported architecture for oyuha puller"
 #endif
 
-static void log_err(const char *s) {
+static void log_err(const char *s)
+{
     unsigned long len = cstr_len(s);
     unsigned long w = 0;
     while (w < len) {
@@ -33,29 +34,34 @@ static void log_err(const char *s) {
     }
 }
 
-static void log_msg(const char *s) {
+static void log_msg(const char *s)
+{
     log_err("[oyuha] ");
     log_err(s);
     log_err("\n");
 }
 
-static int streq(const char *a, const char *b) {
+static int streq(const char *a, const char *b)
+{
     while (*a && *b && *a == *b) { a++; b++; }
     return *a == *b;
 }
 
-static char to_lower(char c) {
+static char to_lower(char c)
+{
     return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
 }
 
-static int starts_with_ci(const char *s, const char *prefix) {
+static int starts_with_ci(const char *s, const char *prefix)
+{
     while (*prefix) {
         if (to_lower(*s++) != to_lower(*prefix++)) return 0;
     }
     return 1;
 }
 
-static int contains_char(const char *s, unsigned long len, char ch) {
+static int contains_char(const char *s, unsigned long len, char ch)
+{
     unsigned long i;
     for (i = 0; i < len; i++) {
         if (s[i] == ch) return 1;
@@ -63,7 +69,8 @@ static int contains_char(const char *s, unsigned long len, char ch) {
     return 0;
 }
 
-static char *dup_n(const char *s, unsigned long len) {
+static char *dup_n(const char *s, unsigned long len)
+{
     char *p = (char *)malloc(len + 1);
     unsigned long i;
     if (!p) return (char *)0;
@@ -72,11 +79,13 @@ static char *dup_n(const char *s, unsigned long len) {
     return p;
 }
 
-static char *dup_s(const char *s) {
+static char *dup_s(const char *s)
+{
     return dup_n(s, cstr_len(s));
 }
 
-static char *str_cat3(const char *a, const char *b, const char *c) {
+static char *str_cat3(const char *a, const char *b, const char *c)
+{
     unsigned long la = cstr_len(a), lb = cstr_len(b), lc = cstr_len(c);
     char *out = (char *)malloc(la + lb + lc + 1);
     unsigned long i, p = 0;
@@ -88,7 +97,8 @@ static char *str_cat3(const char *a, const char *b, const char *c) {
     return out;
 }
 
-static char *str_cat5(const char *a, const char *b, const char *c, const char *d, const char *e) {
+static char *str_cat5(const char *a, const char *b, const char *c, const char *d, const char *e)
+{
     unsigned long la = cstr_len(a), lb = cstr_len(b), lc = cstr_len(c);
     unsigned long ld = cstr_len(d), le = cstr_len(e);
     char *out = (char *)malloc(la + lb + lc + ld + le + 1);
@@ -103,7 +113,8 @@ static char *str_cat5(const char *a, const char *b, const char *c, const char *d
     return out;
 }
 
-static int mkdir_p(const char *dir) {
+static int mkdir_p(const char *dir)
+{
     char *tmp = dup_s(dir);
     unsigned long i;
     long r;
@@ -124,7 +135,8 @@ static int mkdir_p(const char *dir) {
     return (r < 0 && r != ERR_EEXIST) ? -1 : 0;
 }
 
-static unsigned char *read_file_all(const char *path, unsigned long *out_len) {
+static unsigned char *read_file_all(const char *path, unsigned long *out_len)
+{
     long fd = open(path, O_RDONLY, 0);
     long sz;
     unsigned char *buf;
@@ -150,7 +162,8 @@ static unsigned char *read_file_all(const char *path, unsigned long *out_len) {
     return buf;
 }
 
-static int copy_file(const char *src, const char *dst, long mode) {
+static int copy_file(const char *src, const char *dst, long mode)
+{
     unsigned char buf[8192];
     long sfd = open(src, O_RDONLY, 0);
     long dfd;
@@ -178,7 +191,8 @@ static int copy_file(const char *src, const char *dst, long mode) {
 
 /* --- Image reference parsing --- */
 
-int image_ref_parse(const char *raw, struct oyuha_image_ref *out) {
+int image_ref_parse(const char *raw, struct oyuha_image_ref *out)
+{
     unsigned long len, i;
     const char *rest_end;
     const char *ref_str = "latest";
@@ -311,7 +325,8 @@ fail:
     return -1;
 }
 
-void image_ref_free(struct oyuha_image_ref *ref) {
+void image_ref_free(struct oyuha_image_ref *ref)
+{
     if (!ref) return;
     free(ref->registry);
     free(ref->repo);
@@ -333,7 +348,8 @@ enum dl_tool {
     DL_WGET = 2
 };
 
-static enum dl_tool detect_downloader(void) {
+static enum dl_tool detect_downloader(void)
+{
     char *p = find_in_path("curl");
     if (p) { free(p); return DL_CURL; }
     p = find_in_path("wget");
@@ -341,7 +357,8 @@ static enum dl_tool detect_downloader(void) {
     return DL_NONE;
 }
 
-static int parse_http_headers(const char *hdr_path, char **out_www_auth) {
+static int parse_http_headers(const char *hdr_path, char **out_www_auth)
+{
     unsigned long len = 0;
     unsigned char *buf = read_file_all(hdr_path, &len);
     int status = 0;
@@ -411,7 +428,8 @@ static int parse_http_headers(const char *hdr_path, char **out_www_auth) {
 
 static int http_get(enum dl_tool tool, const char *url, const char *out_path,
                     const char *hdr_path, const char *accept, const char *token,
-                    char **out_www_auth) {
+                    char **out_www_auth)
+{
     char *argv[16];
     int argc = 0;
     char *h_accept = (char *)0;
@@ -469,7 +487,8 @@ static int http_get(enum dl_tool tool, const char *url, const char *out_path,
 
 /* --- WWW-Authenticate Bearer token exchange --- */
 
-static char *extract_param(const char *chal, const char *key) {
+static char *extract_param(const char *chal, const char *key)
+{
     unsigned long klen = cstr_len(key);
     const char *p = chal;
     while (*p) {
@@ -485,7 +504,8 @@ static char *extract_param(const char *chal, const char *key) {
     return (char *)0;
 }
 
-static char *url_encode(const char *s) {
+static char *url_encode(const char *s)
+{
     static const char hex[] = "0123456789ABCDEF";
     unsigned long len = cstr_len(s);
     char *out = (char *)malloc(len * 3 + 1);
@@ -508,7 +528,8 @@ static char *url_encode(const char *s) {
 }
 
 static char *fetch_bearer_token(enum dl_tool tool, const char *www_auth,
-                                const char *tmp_body, const char *tmp_hdr) {
+                                const char *tmp_body, const char *tmp_hdr)
+{
     char *realm, *service, *scope, *svc_enc = (char *)0, *scp_enc = (char *)0;
     char *url = (char *)0;
     unsigned char *body = (unsigned char *)0;
@@ -567,7 +588,8 @@ static char *fetch_bearer_token(enum dl_tool tool, const char *www_auth,
     return res;
 }
 
-static int verify_sha256_file(const char *path, const char *digest) {
+static int verify_sha256_file(const char *path, const char *digest)
+{
     unsigned long len = 0;
     unsigned char *data;
     unsigned char sum[SHA256_DIGEST_SIZE];
@@ -590,7 +612,8 @@ static int verify_sha256_file(const char *path, const char *digest) {
     return 0;
 }
 
-static char *digest_to_blob_path(const char *blobs_dir, const char *digest) {
+static char *digest_to_blob_path(const char *blobs_dir, const char *digest)
+{
     char *san = dup_s(digest);
     char *out;
     unsigned long i;
@@ -605,7 +628,8 @@ static char *digest_to_blob_path(const char *blobs_dir, const char *digest) {
 
 static char *fetch_blob(enum dl_tool tool, const struct oyuha_image_ref *ref,
                         const char *blobs_dir, const char *digest,
-                        char **token_io, const char *tmp_hdr) {
+                        char **token_io, const char *tmp_hdr)
+{
     char *blob_path = digest_to_blob_path(blobs_dir, digest);
     char *url;
     char *www_auth = (char *)0;
@@ -669,7 +693,8 @@ static char *fetch_blob(enum dl_tool tool, const struct oyuha_image_ref *ref,
     return blob_path;
 }
 
-int pull_image(const struct oyuha_image_ref *ref, const char *cache_dir, const char *img_dir) {
+int pull_image(const struct oyuha_image_ref *ref, const char *cache_dir, const char *img_dir)
+{
     enum dl_tool tool = detect_downloader();
     char *blobs_dir = (char *)0;
     char *rootfs_dir = (char *)0;

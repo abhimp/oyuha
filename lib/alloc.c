@@ -19,16 +19,19 @@ struct block_hdr {
 
 static struct block_hdr *g_free_head = (struct block_hdr *)0;
 
-static unsigned long align_up(unsigned long n, unsigned long align) {
+static unsigned long align_up(unsigned long n, unsigned long align)
+{
     return (n + (align - 1UL)) & ~(align - 1UL);
 }
 
-static int mmap_failed(long ret) {
+static int mmap_failed(long ret)
+{
     /* Linux encodes errno as -4095..-1; valid i386 addresses can be >= 0x80000000 */
     return (unsigned long)ret > (unsigned long)-4096UL;
 }
 
-static void *os_mmap(unsigned long len) {
+static void *os_mmap(unsigned long len)
+{
     long ret = sys_mmap((void *)0, len, PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mmap_failed(ret)) {
@@ -37,7 +40,8 @@ static void *os_mmap(unsigned long len) {
     return (void *)ret;
 }
 
-static void free_list_remove(struct block_hdr *b) {
+static void free_list_remove(struct block_hdr *b)
+{
     if (b->prev) {
         b->prev->next = b->next;
     } else {
@@ -51,7 +55,8 @@ static void free_list_remove(struct block_hdr *b) {
     b->flags &= ~FLAG_FREE;
 }
 
-static void free_list_insert_and_coalesce(struct block_hdr *b) {
+static void free_list_insert_and_coalesce(struct block_hdr *b)
+{
     struct block_hdr *prev = (struct block_hdr *)0;
     struct block_hdr *cur = g_free_head;
 
@@ -92,7 +97,8 @@ static void free_list_insert_and_coalesce(struct block_hdr *b) {
     }
 }
 
-static struct block_hdr *arena_grow(void) {
+static struct block_hdr *arena_grow(void)
+{
     unsigned char *mem = (unsigned char *)os_mmap(ARENA_SIZE);
     struct block_hdr *blk;
     struct block_hdr *sentinel;
@@ -118,7 +124,8 @@ static struct block_hdr *arena_grow(void) {
     return blk;
 }
 
-static struct block_hdr *find_fit(unsigned long total) {
+static struct block_hdr *find_fit(unsigned long total)
+{
     struct block_hdr *cur = g_free_head;
     while (cur) {
         if (cur->size >= total) {
@@ -129,7 +136,8 @@ static struct block_hdr *find_fit(unsigned long total) {
     return (struct block_hdr *)0;
 }
 
-void *malloc(unsigned long size) {
+void *malloc(unsigned long size)
+{
     unsigned long total;
     struct block_hdr *blk;
 
@@ -184,7 +192,8 @@ void *malloc(unsigned long size) {
     return (void *)(blk + 1);
 }
 
-void free(void *ptr) {
+void free(void *ptr)
+{
     struct block_hdr *blk;
 
     if (!ptr) {
@@ -205,7 +214,8 @@ void free(void *ptr) {
     free_list_insert_and_coalesce(blk);
 }
 
-void *calloc(unsigned long nmemb, unsigned long size) {
+void *calloc(unsigned long nmemb, unsigned long size)
+{
     unsigned long total;
     unsigned char *p;
     unsigned long i;
@@ -228,7 +238,8 @@ void *calloc(unsigned long nmemb, unsigned long size) {
     return (void *)p;
 }
 
-void *realloc(void *ptr, unsigned long size) {
+void *realloc(void *ptr, unsigned long size)
+{
     struct block_hdr *blk;
     unsigned long old_payload;
     unsigned long copy_len;
