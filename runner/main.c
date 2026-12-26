@@ -489,6 +489,18 @@ static void print_usage(int fd)
     }
 }
 
+static void free_str_list(char **arr, unsigned long len)
+{
+    unsigned long i;
+    if (!arr) {
+        return;
+    }
+    for (i = 0; i < len; i++) {
+        free(arr[i]);
+    }
+    free(arr);
+}
+
 static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
                       const char *config_path, int cmd_argc, char **cmd_in)
 {
@@ -502,6 +514,7 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
     long ns_flags;
     long pid;
     int status = 0;
+    int rc = 1;
     int i;
 
     if (!path_exists(rootfs)) {
@@ -595,7 +608,7 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
     host_uid = (unsigned long)sys_getuid();
     host_gid = (unsigned long)sys_getgid();
 
-    ns_flags = CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWPID;
+    ns_flags = CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWPID;
     if (host_uid != 0) {
         ns_flags |= CLONE_NEWUSER;
     }
@@ -607,7 +620,7 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
         eprint("oyuha: unshare failed (rootless requires unprivileged user namespaces)\n");
         eprint("  check: sysctl kernel.unprivileged_userns_clone\n");
         eprint("  check: sysctl kernel.apparmor_restrict_unprivileged_userns\n");
-        return 1;
+        goto out;
     }
 
     if (host_uid != 0) {
@@ -615,18 +628,18 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
         if (write_id_map("/proc/self/uid_map", host_uid) != 0 ||
             write_id_map("/proc/self/gid_map", host_gid) != 0) {
             eprint("oyuha: failed to write uid_map/gid_map\n");
-            return 1;
+            goto out;
         }
     }
 
     pid = sys_fork();
     if (pid < 0) {
         eprint("oyuha: fork failed\n");
-        return 1;
+        goto out;
     }
 
     if (pid == 0) {
-        int rc;
+        int child_rc;
         const char *path_env = get_env_val(envp, env_len, "PATH");
 
         (void)sys_sethostname(hostname, cstr_len(hostname));
@@ -648,22 +661,29 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
             }
         }
 
-        rc = exec_in_path(cmd_argv, envp, path_env);
+        child_rc = exec_in_path(cmd_argv, envp, path_env);
         eprint("oyuha: failed to execute: ");
         eprint(cmd_argv[0]);
         eprint(" (exit ");
-        eprint_long(rc);
+        eprint_long(child_rc);
         eprint(")\n");
-        sys_exit(rc);
+        sys_exit(child_rc);
     }
 
     while (sys_wait4(pid, &status, 0, (void *)0) < 0) {
         /* retry if interrupted */
     }
     if ((status & 0x7F) == 0) {
-        return (status >> 8) & 0xFF;
+        rc = (status >> 8) & 0xFF;
+    } else {
+        rc = 128 + (status & 0x7F);
     }
-    return 128 + (status & 0x7F);
+
+out:
+    free_str_list(envp, env_len);
+    free_str_list(cmd_argv, cmd_len);
+    free(workdir);
+    return rc;
 }
 
 int main(void)
