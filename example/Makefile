@@ -1,33 +1,37 @@
-CC      := gcc
-TARGET  := hello
-LIB_DIR := ../lib
-LIB     := $(LIB_DIR)/libstd.a
-SRCS    := main.c
-OBJS    := $(SRCS:.c=.o)
+CC          ?= gcc
+AR          ?= ar
+CFLAGS      ?= -Wall -Wextra -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pie
+LDFLAGS     ?= -nostdlib -nostartfiles -static -Wl,-e,_start -Wl,--build-id=none
 
-CFLAGS  := -I$(LIB_DIR) -Wall -Wextra -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pie
-LDFLAGS := -nostdlib -nostartfiles -static -Wl,-e,_start -Wl,--build-id=none
+ROOT_DIR    ?= ..
+BUILD_DIR   ?= .
+RELEASE_DIR ?= $(ROOT_DIR)/release
+OUT_DIR     ?= .
+LIB_DIR     ?= $(RELEASE_DIR)/lib
 
-.PHONY: all run clean lib
+INC_DIR      := $(RELEASE_DIR)/include
+LOCAL_CFLAGS := -I$(INC_DIR) $(CFLAGS)
+
+TARGET       := $(OUT_DIR)/hello
+SRCS         := main.c
+OBJS         := $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRCS))
+
+.PHONY: all run clean
 
 all: $(TARGET)
 
-lib:
-	$(MAKE) -C $(LIB_DIR)
+$(TARGET): $(OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(LOCAL_CFLAGS) $(LDFLAGS) -o $@ $(OBJS) -L$(LIB_DIR) -lstd
 
-$(LIB): lib
+$(BUILD_DIR)/main.o: main.c $(INC_DIR)/std.h
 
-$(TARGET): $(OBJS) $(LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) -L$(LIB_DIR) -lstd
-
-main.o: main.c
-
-%.o: %.c
-	$(CC) $(CFLAGS) -c -o $@ $<
+$(BUILD_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LOCAL_CFLAGS) -c -o $@ $<
 
 run: $(TARGET)
-	./$(TARGET)
+	$(TARGET)
 
 clean:
 	rm -f $(TARGET) $(OBJS)
-	$(MAKE) -C $(LIB_DIR) clean

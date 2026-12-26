@@ -52,24 +52,15 @@ jobs:
 
       - name: Build libraries, runner, and example
         run: |
-          CC="${{ matrix.cc }}"
-          AR="${{ matrix.ar }}"
-          make -C lib      clean all CC="$CC" AR="$AR"
-          make -C lib/json clean all CC="$CC" AR="$AR"
-          make -C lib/sha  clean all CC="$CC" AR="$AR"
-          make -C lib/tar  clean all CC="$CC" AR="$AR"
-          make -C runner   clean all CC="$CC" AR="$AR"
-          make -C example  clean all CC="$CC" AR="$AR"
+          make clean all CC="${{ matrix.cc }}" AR="${{ matrix.ar }}"
 
       - name: Smoke test (native amd64)
         if: matrix.run_tests
         run: |
-          ./example/hello
-          ./runner/oyuha-run --help
-          ./runner/oyuha-run has /tmp
-          bash -n oyuha run_image.sh
-          ./oyuha --help >/dev/null
-          ldd ./runner/oyuha-run 2>&1 | grep -q "not a dynamic executable"
+          ./out/hello
+          ./out/oyuha --help
+          ./out/oyuha has /tmp
+          ldd ./out/oyuha 2>&1 | grep -q "not a dynamic executable"
 
       - name: Package release archive
         run: |
@@ -79,27 +70,15 @@ jobs:
           STRIP="${{ matrix.strip }}"
 
           rm -rf dist
-          mkdir -p \
-            "${STAGE}/runner" \
-            "${STAGE}/bin" \
-            "${STAGE}/lib" \
-            "${STAGE}/include/syscall" \
-            "${STAGE}/include/json" \
-            "${STAGE}/include/sha" \
-            "${STAGE}/include/tar"
+          mkdir -p "${STAGE}/bin"
 
-          cp oyuha "${STAGE}/oyuha"
-          cp runner/oyuha-run "${STAGE}/runner/oyuha-run"
-          cp example/hello "${STAGE}/bin/hello"
-          "${STRIP}" --strip-all "${STAGE}/runner/oyuha-run" "${STAGE}/bin/hello"
-          chmod +x "${STAGE}/oyuha" "${STAGE}/runner/oyuha-run" "${STAGE}/bin/hello"
+          cp out/oyuha "${STAGE}/bin/oyuha"
+          cp out/hello "${STAGE}/bin/hello"
+          "${STRIP}" --strip-all "${STAGE}/bin/oyuha" "${STAGE}/bin/hello"
+          chmod +x "${STAGE}/bin/oyuha" "${STAGE}/bin/hello"
 
-          cp lib/libstd.a lib/json/libjson.a lib/sha/libsha.a lib/tar/libtar.a "${STAGE}/lib/"
-          cp lib/std.h lib/vdso.h "${STAGE}/include/"
-          cp lib/syscall/syscall.h "${STAGE}/include/syscall/"
-          cp lib/json/json.h "${STAGE}/include/json/"
-          cp lib/sha/sha256.h "${STAGE}/include/sha/"
-          cp lib/tar/gzip.h lib/tar/tar.h "${STAGE}/include/tar/"
+          cp -r release/lib "${STAGE}/lib"
+          cp -r release/include "${STAGE}/include"
           cp LICENSE README.md "${STAGE}/"
 
           tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"

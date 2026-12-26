@@ -1,28 +1,35 @@
-CC       := gcc
-TARGET   := oyuha-run
-LIB_DIR  := ../lib
-JSON_DIR := $(LIB_DIR)/json
-SRCS     := main.c
-OBJS     := $(SRCS:.c=.o)
+CC          ?= gcc
+AR          ?= ar
+CFLAGS      ?= -Wall -Wextra -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pie
+LDFLAGS     ?= -nostdlib -nostartfiles -static -Wl,-e,_start -Wl,--build-id=none
 
-CFLAGS   := -I$(LIB_DIR) -Wall -Wextra -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pie
-LDFLAGS  := -nostdlib -nostartfiles -static -Wl,-e,_start -Wl,--build-id=none
+ROOT_DIR    ?= ..
+BUILD_DIR   ?= .
+RELEASE_DIR ?= $(ROOT_DIR)/release
+OUT_DIR     ?= .
+LIB_DIR     ?= $(RELEASE_DIR)/lib
 
-.PHONY: all clean libs
+INC_DIR      := $(RELEASE_DIR)/include
+LOCAL_CFLAGS := -I$(INC_DIR) $(CFLAGS)
+
+TARGET      := $(OUT_DIR)/oyuha
+SRCS        := main.c pull.c
+OBJS        := $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRCS))
+
+.PHONY: all clean
 
 all: $(TARGET)
 
-libs:
-	$(MAKE) -C $(LIB_DIR)
-	$(MAKE) -C $(JSON_DIR)
+$(TARGET): $(OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(LOCAL_CFLAGS) $(LDFLAGS) -o $@ $(OBJS) -L$(LIB_DIR) -ltar -lsha -ljson -lstd
 
-$(TARGET): $(OBJS) libs
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) -L$(JSON_DIR) -ljson -L$(LIB_DIR) -lstd
+$(BUILD_DIR)/main.o: main.c pull.h $(INC_DIR)/std.h $(INC_DIR)/json/json.h $(INC_DIR)/syscall/syscall.h
+$(BUILD_DIR)/pull.o: pull.c pull.h $(INC_DIR)/std.h $(INC_DIR)/json/json.h $(INC_DIR)/sha/sha256.h $(INC_DIR)/tar/tar.h $(INC_DIR)/syscall/syscall.h
 
-main.o: main.c $(LIB_DIR)/std.h $(JSON_DIR)/json.h $(LIB_DIR)/syscall/syscall.h
-
-%.o: %.c
-	$(CC) $(CFLAGS) -c -o $@ $<
+$(BUILD_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LOCAL_CFLAGS) -c -o $@ $<
 
 clean:
 	rm -f $(TARGET) $(OBJS)

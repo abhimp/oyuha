@@ -1,20 +1,24 @@
 /*
- * oyuha-run: minimal freestanding rootless Linux container runner.
- * Zero libc, zero Python. Links only libstd.a and libjson.a.
+ * oyuha: standalone freestanding rootless Linux container runtime & puller.
+ * Zero libc, zero bash, zero Python.
+ *
+ * Uses libstd.a (syscalls, vDSO, allocator, file I/O, system/exec_cmd),
+ * libjson.a, libsha.a, and libtar.a (gzip + tar).
+ *
+ * Calls `curl` or `wget` via exec_cmd() only on a cache miss (or --pull).
  *
  * Usage:
- *   oyuha-run has <rootfs_dir>
- *   oyuha-run run [--net=host|none] [--hostname NAME] [--config FILE] <rootfs_dir> [cmd [args...]]
+ *   oyuha [options] <image|rootfs_dir> [cmd [args...]]
+ *   oyuha has <rootfs_dir>
+ *   oyuha run [options] <rootfs_dir> [cmd [args...]]
  */
 
 #include "std.h"
 #include "json/json.h"
 #include "syscall/syscall.h"
+#include "pull.h"
 
-#define ERR_ENOENT (-2)
 #define ERR_EACCES (-13)
-#define ERR_EEXIST (-17)
-#define ERR_EPERM  (-1)
 
 #define NET_HOST 0
 #define NET_NONE 1
@@ -179,8 +183,7 @@ static int bring_up_loopback(void) {
 }
 
 static void mkdir_ignore_exist(const char *path, long mode) {
-    long r = sys_mkdirat(AT_FDCWD, path, mode);
-    (void)r;
+    (void)sys_mkdirat(AT_FDCWD, path, mode);
 }
 
 static void ensure_empty_file(const char *path) {
@@ -219,7 +222,7 @@ static void setup_mounts(const char *rootfs) {
     mkdir_ignore_exist(p_tmp, 01777);
 
     if (sys_mount("proc", p_proc, "proc", 0, (const void *)0) < 0) {
-        eprint("oyuha-run: warning: mount /proc failed\n");
+        eprint("oyuha: warning: mount /proc failed\n");
     }
 
     if (sys_mount("/sys", p_sys, (const char *)0, MS_BIND | MS_REC, (const void *)0) == 0) {
@@ -352,6 +355,19 @@ static const char *host_env_val(const char *key) {
     return (const char *)0;
 }
 
+static char *default_cache_dir(void) {
+    const char *xdg = host_env_val("XDG_CACHE_HOME");
+    const char *home;
+    if (xdg && xdg[0] != '\0') {
+        return join_path(xdg, "oyuha");
+    }
+    home = host_env_val("HOME");
+    if (home && home[0] != '\0') {
+        return join_path(home, ".cache/oyuha");
+    }
+    return str_dup("/tmp/oyuha-cache");
+}
+
 static void push_str(char ***arr, unsigned long *len, unsigned long *cap, char *s) {
     if (*len + 1 >= *cap) {
         unsigned long ncap = (*cap == 0) ? 16 : (*cap * 2);
@@ -424,86 +440,59 @@ static int exec_in_path(char *const argv[], char *const envp[], const char *path
     return saw_eacces ? 126 : 127;
 }
 
-static int cmd_has(const char *path) {
+static int path_exists(const char *path) {
     long fd = open(path, O_RDONLY, 0);
     if (fd >= 0) {
         (void)close(fd);
-        return 0;
+        return 1;
     }
-    return 1;
+    return 0;
 }
 
-static int cmd_run(int argc, char **argv) {
-    int net_mode = NET_HOST;
-    const char *hostname = "oyuha";
-    const char *config_path = (const char *)0;
-    const char *rootfs = (const char *)0;
-    int i = 0;
+static void print_usage(int fd) {
+    const char *msg =
+        "usage:\n"
+        "  oyuha [options] <image|rootfs_dir> [cmd [args...]]\n"
+        "  oyuha has <rootfs_dir>\n"
+        "  oyuha run [options] <rootfs_dir> [cmd [args...]]\n"
+        "\n"
+        "options:\n"
+        "  --net=host|none   Network mode (default: host)\n"
+        "  --cache DIR       Cache directory (default: ~/.cache/oyuha)\n"
+        "  --pull            Force re-pulling from registry\n"
+        "  --hostname NAME   Override container hostname\n"
+        "  --config FILE     Path to OCI image config JSON\n"
+        "  -h, --help        Show this help message\n";
+    unsigned long len = cstr_len(msg);
+    unsigned long w = 0;
+    while (w < len) {
+        long n = write(fd, msg + w, len - w);
+        if (n <= 0) break;
+        w += (unsigned long)n;
+    }
+}
 
+static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
+                      const char *config_path, int cmd_argc, char **cmd_in) {
     char **envp = (char **)0;
     unsigned long env_len = 0, env_cap = 0;
     char **cmd_argv = (char **)0;
     unsigned long cmd_len = 0, cmd_cap = 0;
     char *workdir = (char *)0;
-
     struct json_value *cfg_doc = (struct json_value *)0;
     unsigned long host_uid, host_gid;
     long ns_flags;
     long pid;
     int status = 0;
+    int i;
 
-    while (i < argc) {
-        const char *a = argv[i];
-        if (streq(a, "--net=host")) {
-            net_mode = NET_HOST;
-            i++;
-        } else if (streq(a, "--net=none")) {
-            net_mode = NET_NONE;
-            i++;
-        } else if (streq(a, "--net") && i + 1 < argc) {
-            if (streq(argv[i + 1], "host")) {
-                net_mode = NET_HOST;
-            } else if (streq(argv[i + 1], "none")) {
-                net_mode = NET_NONE;
-            } else {
-                eprint("oyuha-run: unsupported --net mode (use host or none)\n");
-                return 1;
-            }
-            i += 2;
-        } else if (streq(a, "--hostname") && i + 1 < argc) {
-            hostname = argv[i + 1];
-            i += 2;
-        } else if (streq(a, "--config") && i + 1 < argc) {
-            config_path = argv[i + 1];
-            i += 2;
-        } else if (streq(a, "--")) {
-            i++;
-            break;
-        } else if (starts_with(a, "-")) {
-            eprint("oyuha-run: unknown option: ");
-            eprint(a);
-            eprint("\n");
-            return 1;
-        } else {
-            break;
-        }
-    }
-
-    if (i >= argc) {
-        eprint("usage: oyuha-run run [--net=host|none] [--hostname NAME] [--config FILE] <rootfs_dir> [cmd [args...]]\n");
-        return 1;
-    }
-
-    rootfs = argv[i++];
-
-    if (cmd_has(rootfs) != 0) {
-        eprint("oyuha-run: rootfs not found: ");
+    if (!path_exists(rootfs)) {
+        eprint("oyuha: rootfs not found: ");
         eprint(rootfs);
         eprint("\n");
         return 1;
     }
 
-    /* Parse optional OCI image config JSON using libjson.a */
     if (config_path) {
         unsigned long cfg_len = 0;
         char *cfg_buf = read_file_all(config_path, &cfg_len);
@@ -522,10 +511,6 @@ static int cmd_run(int argc, char **argv) {
         const struct json_value *jcmd = json_get(sec, "Cmd");
         unsigned long k;
 
-        if (!jenv) jenv = json_get(sec, "env");
-        if (!jwd)  jwd  = json_get(sec, "cwd");
-        if (!jcmd) jcmd = json_get(sec, "cmd");
-
         if (jenv && jenv->type == JSON_ARRAY) {
             for (k = 0; k < jenv->v.arr.len; k++) {
                 const struct json_value *it = json_at(jenv, k);
@@ -537,7 +522,7 @@ static int cmd_run(int argc, char **argv) {
         if (jwd && jwd->type == JSON_STRING && jwd->v.str.len > 0) {
             workdir = str_dup(jwd->v.str.ptr);
         }
-        if (i >= argc) {
+        if (cmd_argc == 0) {
             if (jep && jep->type == JSON_ARRAY) {
                 for (k = 0; k < jep->v.arr.len; k++) {
                     const struct json_value *it = json_at(jep, k);
@@ -558,10 +543,8 @@ static int cmd_run(int argc, char **argv) {
         json_free(cfg_doc);
     }
 
-    if (i < argc) {
-        while (i < argc) {
-            push_str(&cmd_argv, &cmd_len, &cmd_cap, str_dup(argv[i++]));
-        }
+    for (i = 0; i < cmd_argc; i++) {
+        push_str(&cmd_argv, &cmd_len, &cmd_cap, str_dup(cmd_in[i]));
     }
     if (cmd_len == 0) {
         push_str(&cmd_argv, &cmd_len, &cmd_cap, str_dup("/bin/sh"));
@@ -603,7 +586,7 @@ static int cmd_run(int argc, char **argv) {
     }
 
     if (sys_unshare(ns_flags) < 0) {
-        eprint("oyuha-run: unshare failed (rootless requires unprivileged user namespaces)\n");
+        eprint("oyuha: unshare failed (rootless requires unprivileged user namespaces)\n");
         eprint("  check: sysctl kernel.unprivileged_userns_clone\n");
         eprint("  check: sysctl kernel.apparmor_restrict_unprivileged_userns\n");
         return 1;
@@ -613,14 +596,14 @@ static int cmd_run(int argc, char **argv) {
         (void)write_proc_file("/proc/self/setgroups", "deny\n");
         if (write_id_map("/proc/self/uid_map", host_uid) != 0 ||
             write_id_map("/proc/self/gid_map", host_gid) != 0) {
-            eprint("oyuha-run: failed to write uid_map/gid_map\n");
+            eprint("oyuha: failed to write uid_map/gid_map\n");
             return 1;
         }
     }
 
     pid = sys_fork();
     if (pid < 0) {
-        eprint("oyuha-run: fork failed\n");
+        eprint("oyuha: fork failed\n");
         return 1;
     }
 
@@ -637,18 +620,18 @@ static int cmd_run(int argc, char **argv) {
         setup_mounts(rootfs);
 
         if (sys_chroot(rootfs) < 0) {
-            eprint("oyuha-run: chroot failed\n");
+            eprint("oyuha: chroot failed\n");
             sys_exit(125);
         }
         if (sys_chdir(workdir) < 0) {
             if (sys_chdir("/") < 0) {
-                eprint("oyuha-run: chdir failed\n");
+                eprint("oyuha: chdir failed\n");
                 sys_exit(125);
             }
         }
 
         rc = exec_in_path(cmd_argv, envp, path_env);
-        eprint("oyuha-run: failed to execute: ");
+        eprint("oyuha: failed to execute: ");
         eprint(cmd_argv[0]);
         eprint(" (exit ");
         eprint_long(rc);
@@ -668,35 +651,152 @@ static int cmd_run(int argc, char **argv) {
 int main(void) {
     int argc = std_argc();
     char **argv = std_argv();
+    int i = 1;
+    int force_run = 0;
+    int net_mode = NET_HOST;
+    int force_pull = 0;
+    const char *hostname = (const char *)0;
+    const char *config_path = (const char *)0;
+    const char *cache_arg = (const char *)0;
+    const char *target;
 
     if (argc < 2) {
-        eprint("usage:\n");
-        eprint("  oyuha-run has <rootfs_dir>\n");
-        eprint("  oyuha-run run [--net=host|none] [--hostname NAME] [--config FILE] <rootfs_dir> [cmd [args...]]\n");
+        print_usage(STDERR_FD);
         return 1;
+    }
+
+    if (streq(argv[1], "-h") || streq(argv[1], "--help")) {
+        print_usage(STDOUT_FD);
+        return 0;
     }
 
     if (streq(argv[1], "has")) {
         if (argc < 3) {
-            eprint("usage: oyuha-run has <rootfs_dir>\n");
+            eprint("usage: oyuha has <rootfs_dir>\n");
             return 1;
         }
-        return cmd_has(argv[2]);
+        return path_exists(argv[2]) ? 0 : 1;
     }
 
     if (streq(argv[1], "run")) {
-        return cmd_run(argc - 2, argv + 2);
+        force_run = 1;
+        i = 2;
     }
 
-    if (streq(argv[1], "-h") || streq(argv[1], "--help")) {
-        print_str("usage:\n");
-        print_str("  oyuha-run has <rootfs_dir>\n");
-        print_str("  oyuha-run run [--net=host|none] [--hostname NAME] [--config FILE] <rootfs_dir> [cmd [args...]]\n");
-        return 0;
+    while (i < argc) {
+        const char *a = argv[i];
+        if (streq(a, "--net=host")) {
+            net_mode = NET_HOST;
+            i++;
+        } else if (streq(a, "--net=none")) {
+            net_mode = NET_NONE;
+            i++;
+        } else if (streq(a, "--net") && i + 1 < argc) {
+            if (streq(argv[i + 1], "host")) {
+                net_mode = NET_HOST;
+            } else if (streq(argv[i + 1], "none")) {
+                net_mode = NET_NONE;
+            } else {
+                eprint("oyuha: unsupported --net mode (use host or none)\n");
+                return 1;
+            }
+            i += 2;
+        } else if (streq(a, "--cache") && i + 1 < argc) {
+            cache_arg = argv[i + 1];
+            i += 2;
+        } else if (streq(a, "--pull")) {
+            force_pull = 1;
+            i++;
+        } else if (streq(a, "--hostname") && i + 1 < argc) {
+            hostname = argv[i + 1];
+            i += 2;
+        } else if (streq(a, "--config") && i + 1 < argc) {
+            config_path = argv[i + 1];
+            i += 2;
+        } else if (streq(a, "-h") || streq(a, "--help")) {
+            print_usage(STDOUT_FD);
+            return 0;
+        } else if (streq(a, "--")) {
+            i++;
+            break;
+        } else if (starts_with(a, "-")) {
+            eprint("oyuha: unknown option: ");
+            eprint(a);
+            eprint("\n");
+            return 1;
+        } else {
+            break;
+        }
     }
 
-    eprint("oyuha-run: unknown command: ");
-    eprint(argv[1]);
-    eprint("\n");
-    return 1;
+    if (i >= argc) {
+        print_usage(STDERR_FD);
+        return 1;
+    }
+
+    target = argv[i++];
+
+    /* Direct local rootfs path (or explicit `oyuha run`) */
+    if (force_run || path_exists(target)) {
+        const char *hn = hostname ? hostname : "oyuha";
+        return run_rootfs(target, net_mode, hn, config_path, argc - i, argv + i);
+    }
+
+    /* Remote image reference: check cache, pull on miss with curl/wget, then run */
+    {
+        struct oyuha_image_ref ref;
+        char *cache_dir = cache_arg ? str_dup(cache_arg) : default_cache_dir();
+        char *images_dir;
+        char *img_dir;
+        char *rootfs_dir;
+        char *ready_path;
+        char *cfg_path;
+        int rc;
+
+        if (!cache_dir) {
+            return 1;
+        }
+        if (image_ref_parse(target, &ref) != 0) {
+            eprint("oyuha: invalid image reference: ");
+            eprint(target);
+            eprint("\n");
+            free(cache_dir);
+            return 1;
+        }
+
+        images_dir = join_path(cache_dir, "images");
+        img_dir = images_dir ? join_path(images_dir, ref.safe_key) : (char *)0;
+        rootfs_dir = img_dir ? join_path(img_dir, "rootfs") : (char *)0;
+        ready_path = img_dir ? join_path(img_dir, ".ready") : (char *)0;
+        cfg_path = img_dir ? join_path(img_dir, "config.json") : (char *)0;
+        if (!images_dir || !img_dir || !rootfs_dir || !ready_path || !cfg_path) {
+            free(cfg_path); free(ready_path); free(rootfs_dir);
+            free(img_dir); free(images_dir); free(cache_dir);
+            image_ref_free(&ref);
+            return 1;
+        }
+
+        if (force_pull || !path_exists(ready_path)) {
+            if (pull_image(&ref, cache_dir, img_dir) != 0) {
+                free(cfg_path); free(ready_path); free(rootfs_dir);
+                free(img_dir); free(images_dir); free(cache_dir);
+                image_ref_free(&ref);
+                return 1;
+            }
+        }
+
+        rc = run_rootfs(rootfs_dir, net_mode,
+                        hostname ? hostname : ref.hostname,
+                        config_path ? config_path : cfg_path,
+                        argc - i, argv + i);
+
+        free(cfg_path);
+        free(ready_path);
+        free(rootfs_dir);
+        free(img_dir);
+        free(images_dir);
+        free(cache_dir);
+        image_ref_free(&ref);
+        return rc;
+    }
 }

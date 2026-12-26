@@ -39,6 +39,11 @@ int std_argc(void);
 char **std_argv(void);
 char **std_envp(void);
 
+/* Subprocess execution (no libc) */
+char *find_in_path(const char *prog);
+int exec_cmd(char *const argv[], const char *stderr_path);
+int system(const char *cmd);
+
 /* String, output, and time helpers */
 unsigned long cstr_len(const char *s);
 long print_str(const char *s);

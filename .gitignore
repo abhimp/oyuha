@@ -2,8 +2,12 @@
 *.o
 *.a
 build/
+release/
+out/
 local/
 
 # Compiled binaries
+/hello
+/oyuha
 example/hello
-runner/oyuha-run
+runner/oyuha

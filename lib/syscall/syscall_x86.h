@@ -38,7 +38,9 @@
 #define SYS_linkat     303
 #define SYS_symlinkat  304
 #define SYS_fchmodat   306
+#define SYS_faccessat  307
 #define SYS_unshare    310
+#define SYS_dup3       330
 #define SYS_socket     359
 
 long syscall0(long num) {

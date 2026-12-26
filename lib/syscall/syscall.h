@@ -9,6 +9,7 @@
 /* Special directory fd and flags for *at() syscalls */
 #define AT_FDCWD     (-100)
 #define AT_REMOVEDIR 0x200
+#define X_OK         1
 
 /* Memory protection & mapping flags for sys_mmap */
 #define PROT_READ     0x1
@@ -59,6 +60,8 @@ long sys_unlinkat(long dirfd, const char *path, long flags);
 long sys_linkat(long olddirfd, const char *oldpath, long newdirfd, const char *newpath, long flags);
 long sys_symlinkat(const char *target, long newdirfd, const char *linkpath);
 long sys_fchmodat(long dirfd, const char *path, long mode);
+long sys_faccessat(long dirfd, const char *path, long mode, long flags);
+long sys_dup3(long oldfd, long newfd, long flags);
 long sys_close(long fd);
 long sys_lseek(long fd, long offset, long whence);
 long sys_mmap(void *addr, unsigned long len, long prot, long flags, long fd, long offset);

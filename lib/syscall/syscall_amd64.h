@@ -39,7 +39,9 @@
 #define SYS_linkat     265
 #define SYS_symlinkat  266
 #define SYS_fchmodat   268
+#define SYS_faccessat  269
 #define SYS_unshare    272
+#define SYS_dup3       292
 
 long syscall0(long num) {
     long ret;
@@ -111,7 +113,7 @@ long syscall5(long num, long a1, long a2, long a3, long a4, long a5) {
 }
 
 long syscall6(long num, long a1, long a2, long a3,
-                            long a4, long a5, long a6) {
+              long a4, long a5, long a6) {
     long ret;
     register long r10 __asm__("r10") = a4;
     register long r8  __asm__("r8")  = a5;

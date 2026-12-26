@@ -50,6 +50,14 @@ long sys_fchmodat(long dirfd, const char *path, long mode) {
     return syscall3(SYS_fchmodat, dirfd, (long)path, mode);
 }
 
+long sys_faccessat(long dirfd, const char *path, long mode, long flags) {
+    return syscall4(SYS_faccessat, dirfd, (long)path, mode, flags);
+}
+
+long sys_dup3(long oldfd, long newfd, long flags) {
+    return syscall3(SYS_dup3, oldfd, newfd, flags);
+}
+
 long sys_close(long fd) {
     return syscall1(SYS_close, fd);
 }

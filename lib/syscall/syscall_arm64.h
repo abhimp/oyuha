@@ -10,6 +10,7 @@
 #endif
 
 /* Linux arm64 (asm-generic) syscall numbers */
+#define SYS_dup3       24
 #define SYS_ioctl      29
 #define SYS_mkdirat    34
 #define SYS_unlinkat   35
@@ -17,6 +18,7 @@
 #define SYS_linkat     37
 #define SYS_umount2    39
 #define SYS_mount      40
+#define SYS_faccessat  48
 #define SYS_chdir      49
 #define SYS_chroot     51
 #define SYS_fchmodat   53
