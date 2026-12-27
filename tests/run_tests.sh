@@ -282,40 +282,79 @@ EOF
 "${CC}" "${CFLAGS[@]}" "${LDFLAGS[@]}" -o "$T/test_all" "$T/test_all.c" "${LIBS[@]}"
 "$T/test_all"
 
-# Separate white-box test for pull.c (image_ref_parse + HTTP/2 headers + streaming sha256)
+# Separate white-box test for pull.c + http.c + unpack.c
 cat > "$T/test_pull.c" <<EOF
+#include "runner/http.h"
+#include "runner/unpack.h"
 #include "runner/pull.c"
 
 int main(void)
 {
     struct oyuha_image_ref ref;
     char *auth = (char *)0;
+    const char *layers[2] = { "$T/layer1.tar.gz", "$T/layer2.tar.gz" };
 
+    /* Docker Hub shorthand normalization */
     if (image_ref_parse("ubuntu:noble", &ref) != 0) return 1;
-    if (!streq(ref.registry, "registry-1.docker.io") ||
+    if (!streq(ref.scheme, "https") ||
+        !streq(ref.registry, "registry-1.docker.io") ||
         !streq(ref.repo, "library/ubuntu") ||
         !streq(ref.ref, "noble")) return 2;
     image_ref_free(&ref);
 
+    /* Non-Docker registry */
     if (image_ref_parse("ghcr.io/org/app:v1", &ref) != 0) return 3;
-    if (!streq(ref.registry, "ghcr.io") ||
+    if (!streq(ref.scheme, "https") ||
+        !streq(ref.registry, "ghcr.io") ||
         !streq(ref.repo, "org/app") ||
         !streq(ref.ref, "v1")) return 4;
     image_ref_free(&ref);
 
-    if (parse_http_headers("$T/h401.txt", &auth) != 401 || !auth) return 5;
+    /* Local registry defaults to http:// */
+    if (image_ref_parse("localhost:5000/my/app:dev", &ref) != 0) return 10;
+    if (!streq(ref.scheme, "http") ||
+        !streq(ref.registry, "localhost:5000") ||
+        !streq(ref.repo, "my/app") ||
+        !streq(ref.ref, "dev") ||
+        !streq(ref.hostname, "app")) return 11;
+    image_ref_free(&ref);
+
+    /* Explicit http:// and https:// scheme override */
+    if (image_ref_parse("http://reg.internal:5000/team/svc:1", &ref) != 0) return 12;
+    if (!streq(ref.scheme, "http") ||
+        !streq(ref.registry, "reg.internal:5000") ||
+        !streq(ref.repo, "team/svc") ||
+        !streq(ref.ref, "1")) return 13;
+    image_ref_free(&ref);
+
+    if (image_ref_parse("https://localhost:5000/team/svc:1", &ref) != 0) return 14;
+    if (!streq(ref.scheme, "https") ||
+        !streq(ref.registry, "localhost:5000") ||
+        !streq(ref.repo, "team/svc") ||
+        !streq(ref.ref, "1")) return 15;
+    image_ref_free(&ref);
+
+    /* HTTP header parsing (HTTP/2, redirect reset, wget -S) */
+    if (http_parse_headers("$T/h401.txt", &auth) != 401 || !auth) return 5;
     free(auth); auth = (char *)0;
-    if (parse_http_headers("$T/hredir.txt", &auth) != 200 || auth != (char *)0) return 6;
-    if (parse_http_headers("$T/hwget.txt", &auth) != 401 || !auth) return 7;
+    if (http_parse_headers("$T/hredir.txt", &auth) != 200 || auth != (char *)0) return 6;
+    if (http_parse_headers("$T/hwget.txt", &auth) != 401 || !auth) return 7;
     free(auth);
 
+    /* Streaming SHA-256 verification */
     if (verify_sha256_file("$T/l1/dir/keep.txt", "sha256:$KEEP_SHA") != 0) return 8;
     if (verify_sha256_file("$T/l1/dir/keep.txt", "sha256:0000000000000000000000000000000000000000000000000000000000000000") == 0) return 9;
+
+    /* Decoupled unpack_image_layers (also usable with NULL config for plain tarballs) */
+    if (unpack_image_layers((const char *)0, layers, 2, "$T/unpacked_img") != 0) return 16;
+    if (sys_faccessat(AT_FDCWD, "$T/unpacked_img/.ready", F_OK, 0) != 0) return 17;
+    if (sys_faccessat(AT_FDCWD, "$T/unpacked_img/rootfs/rm_dir", F_OK, 0) == 0) return 18;
+    if (sys_faccessat(AT_FDCWD, "$T/unpacked_img/rootfs/opq/new.txt", F_OK, 0) != 0) return 19;
 
     print_str("ALL PULLER TESTS PASSED\n");
     return 0;
 }
 EOF
 
-"${CC}" "${CFLAGS[@]}" "${LDFLAGS[@]}" -o "$T/test_pull" "$T/test_pull.c" "${LIBS[@]}"
+"${CC}" "${CFLAGS[@]}" "${LDFLAGS[@]}" -o "$T/test_pull" "$T/test_pull.c" "${ROOT_DIR}/runner/http.c" "${ROOT_DIR}/runner/unpack.c" "${LIBS[@]}"
 "$T/test_pull"

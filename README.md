@@ -4,10 +4,13 @@ A minimal, rootless Linux container runner and image puller written entirely in 
 
 ## Features
 
-- **Zero libc / zero dynamic linking** — single static binary (`runner/oyuha`) targeting Linux `x86_64`, `i386`, and `arm64`.
+- **Zero libc / zero dynamic linking** — single static binary (`./oyuha`) targeting Linux `x86_64`, `i386`, and `arm64`.
 - **Rootless container runtime** — single-UID user namespace (`CLONE_NEWUSER`), mount/cgroup/UTS/IPC/PID isolation, `/proc`, read-only `/sys`, minimal `/dev` bind mounts, `pivot_root` (with `chroot` fallback), `PR_SET_NO_NEW_PRIVS`, `chdir`, and direct `execve`.
 - **Network modes** — `--net=host` (default, shares host network) and `--net=none` (isolated network namespace with loopback brought up).
-- **Pure C image puller (`runner/pull.c`)** — calls `curl` or `wget` (whichever is in `PATH`) via `exec_cmd()` only on a cache miss (or `--pull`), parses JSON with `libjson.a`, verifies SHA-256 with `libsha.a`, and decompresses/extracts `.tar.gz` layers with `libtar.a`.
+- **Modular pure C image puller (`runner/{http,pull,unpack}.{c,h}`):**
+  - `http.{c,h}` — `curl`/`wget` transport via `exec_cmd()` and HTTP/1.x + HTTP/2 header parsing.
+  - `pull.{c,h}` — OCI Distribution v2 client (`https://` default, `http://` explicit or for `localhost`/`127.0.0.1`), isolated Docker Hub shorthand, unified 401 Bearer auth retry, JSON parsing (`libjson.a`), and streaming SHA-256 verification (`libsha.a`).
+  - `unpack.{c,h}` — layer/tarball extraction via `libtar.a` (reusable for plain rootfs tarballs), host DNS copy, and `.ready` marker.
 - **Modular freestanding libraries:**
   - `lib/libstd.a` — raw syscalls (`amd64`/`i386`/`arm64`), vDSO parser & resolver (`DT_GNU_HASH`/`DT_HASH`), `_start` entry + `argv`/`envp`, file I/O (`open`, `create`, `read`, `write`, `seek`, `tell`, `close`), `mmap`-backed `malloc`/`calloc`/`realloc`/`free`, `net` (`struct ifreq` / `net_if_up`), `find_in_path`, `exec_cmd`, and `system`.
   - `lib/json/libjson.a` — RFC 8259 JSON parser and lookup helpers.
@@ -24,9 +27,11 @@ lib/
   tar/         # libtar.a (gzip + tar)
   std.{c,h}    # Core runtime, _start, file I/O, system/exec_cmd, helpers
   alloc.c      # mmap/munmap allocator
+  net.{c,h}    # Linux UAPI ifreq / net_if_* helpers
   vdso.h       # ELF64/ELF32 vDSO symbol resolver
-runner/        # Standalone oyuha binary (main.c + pull.{c,h})
+runner/        # Standalone oyuha binary (main.c + http/pull/unpack.{c,h})
 example/       # Minimal zero-libc hello + vDSO clock_gettime example
+tests/         # Freestanding unit test suite (run_tests.sh)
 ```
 
 ## Build
@@ -48,6 +53,8 @@ Optional overrides: `CC`, `AR`, `CFLAGS`, `LDFLAGS`, `ROOT_DIR`, `BUILD_DIR`, `R
 ```bash
 ./oyuha ubuntu:noble bash              # host network (default), pulls once
 ./oyuha ubuntu:noble bash              # instant offline cache hit
+./oyuha ghcr.io/org/app:v1 /bin/sh     # non-Docker OCI registry
+./oyuha localhost:5000/app:dev /bin/sh # local registry (defaults to http://)
 ./oyuha --net=none ubuntu:noble bash   # isolated netns (loopback only)
 ./oyuha --pull ubuntu:noble bash       # force re-pull from registry
 ./oyuha ./my_rootfs /bin/sh            # run a local rootfs directory
