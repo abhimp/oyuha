@@ -5,7 +5,7 @@ A minimal, rootless Linux container runner and image puller written entirely in 
 ## Features
 
 - **Zero libc / zero dynamic linking** — single static binary (`./oyuha`) targeting Linux `x86_64`, `i386`, and `arm64`.
-- **Rootless container runtime** — single-UID user namespace (`CLONE_NEWUSER`), mount/cgroup/UTS/IPC/PID isolation, `/proc`, read-only `/sys`, minimal `/dev` bind mounts, `-v`/`--volume` bind mounts (`host:container[:ro|rw]`), `pivot_root` (with `chroot` fallback), `PR_SET_NO_NEW_PRIVS`, `chdir`, and direct `execve`.
+- **Rootless container runtime** — single-UID user namespace (`CLONE_NEWUSER`), mount/cgroup/UTS/IPC/PID isolation, per-container writable `overlayfs` (`userxattr`, Linux >= 5.11) keeping image `rootfs/` immutable and persisting `upper/` across exits, `/proc`, read-only `/sys`, minimal `/dev` bind mounts, `-v`/`--volume` bind mounts (`host:container[:ro|rw]`), `pivot_root` (with `chroot` fallback), `PR_SET_NO_NEW_PRIVS`, `chdir`, and direct `execve`.
 - **Network modes** — `--net=host` (default, shares host network) and `--net=none` (isolated network namespace with loopback brought up).
 - **Modular pure C image puller (`runner/{http,pull,unpack}.{c,h}`):**
   - `http.{c,h}` — `curl`/`wget` transport via `exec_cmd()` and HTTP/1.x + HTTP/2 header parsing.
@@ -56,7 +56,14 @@ Optional overrides: `CC`, `AR`, `CFLAGS`, `LDFLAGS`, `ROOT_DIR`, `BUILD_DIR`, `R
 ./oyuha ghcr.io/org/app:v1 /bin/sh     # non-Docker OCI registry
 ./oyuha localhost:5000/app:dev /bin/sh # local registry (defaults to http://)
 ./oyuha images                         # list cached images
+./oyuha create ubuntu:noble bash       # create container (stopped), prints <id>
+./oyuha run --rm ubuntu:noble echo hi  # run and auto-remove container dir on exit
 ./oyuha ps                             # list running containers
+./oyuha ps -a                          # list all containers (including stopped)
+./oyuha ps -aq                         # list all container IDs only
+./oyuha start <id> [cmd [args...]]     # restart a stopped container (keeps upper/)
+./oyuha stop <id>                      # stop a running container (SIGTERM, then SIGKILL)
+./oyuha rm [-f] <id> [id...]           # remove stopped container(s) and upper/ (-f stops first)
 ./oyuha --net=none ubuntu:noble bash   # isolated netns (loopback only)
 ./oyuha --pull ubuntu:noble bash       # force re-pull from registry
 ./oyuha -v ./data:/data:ro ubuntu:noble ls /data  # bind-mount host dir read-only
@@ -64,7 +71,7 @@ Optional overrides: `CC`, `AR`, `CFLAGS`, `LDFLAGS`, `ROOT_DIR`, `BUILD_DIR`, `R
 ./oyuha ./my_rootfs /bin/sh            # run a local rootfs directory
 ```
 
-Rootless execution requires unprivileged user namespaces on the host kernel (`kernel.unprivileged_userns_clone` / `kernel.apparmor_restrict_unprivileged_userns`).
+Rootless execution requires Linux >= 5.11 (for rootless `overlayfs` with `userxattr`) and unprivileged user namespaces on the host kernel (`kernel.unprivileged_userns_clone` / `kernel.apparmor_restrict_unprivileged_userns`). Each container's writable layer persists under `<cache_dir>/containers/<id>/upper/`.
 
 ## License
 

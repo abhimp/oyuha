@@ -142,6 +142,16 @@ long sys_kill(long pid, long sig)
     return syscall2(SYS_kill, pid, sig);
 }
 
+long sys_nanosleep(const void *req, void *rem)
+{
+    return syscall2(SYS_nanosleep, (long)req, (long)rem);
+}
+
+long sys_getcwd(char *buf, unsigned long size)
+{
+    return syscall2(SYS_getcwd, (long)buf, (long)size);
+}
+
 long sys_chdir(const char *path)
 {
     return syscall1(SYS_chdir, (long)path);

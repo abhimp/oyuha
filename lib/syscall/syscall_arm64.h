@@ -10,6 +10,7 @@
 #endif
 
 /* Linux arm64 (asm-generic) syscall numbers */
+#define SYS_getcwd     17
 #define SYS_dup3       24
 #define SYS_ioctl      29
 #define SYS_mkdirat    34
@@ -33,6 +34,7 @@
 #define SYS_exit        93
 #define SYS_exit_group  94
 #define SYS_unshare     97
+#define SYS_nanosleep   101
 #define SYS_kill        129
 #define SYS_sethostname 161
 #define SYS_prctl       167

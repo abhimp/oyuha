@@ -371,22 +371,88 @@ if [[ -x "${ROOT_DIR}/oyuha" ]]; then
     echo "$IMG_OUT" | grep -q 'partial_img'
     echo "$IMG_OUT" | grep -q 'partial'
 
-    # Register current shell PID (alive) and a bogus PID (stale -> auto-removed)
-    printf 'pid=%s\nimage=ubuntu:noble\nnet=none\nhostname=test\ncmd=/bin/sh -c sleep\n' "$$" > "$T/cache/containers/$$"
-    printf 'pid=999999\nimage=dead:1\nnet=host\nhostname=dead\ncmd=/bin/false\n' > "$T/cache/containers/999999"
+    # Register a running container (current shell PID) and a dead container (stale PID -> reconciled to stopped, upper/ preserved)
+    mkdir -p "$T/cache/containers/live0001/upper" "$T/cache/containers/dead0001/upper" "$T/cache/containers/stop0001/upper"
+    printf 'keep\n' > "$T/cache/containers/dead0001/upper/persist.txt"
+    printf 'id=live0001\npid=%s\nstatus=running\nimage=ubuntu:noble\nrootfs=/tmp/r1\nnet=none\nhostname=test\narg=/bin/sh\narg=-l\n' "$$" > "$T/cache/containers/live0001/state"
+    printf 'id=dead0001\npid=999999\nstatus=running\nimage=dead:1\nrootfs=/tmp/r2\nnet=host\nhostname=dead\narg=/bin/false\n' > "$T/cache/containers/dead0001/state"
+    printf 'id=stop0001\npid=0\nstatus=stopped\nexit_code=7\nimage=alpine:3\nrootfs=/tmp/r3\nnet=host\nhostname=alp\narg=/bin/sh\n' > "$T/cache/containers/stop0001/state"
 
+    # Default `ps` shows only running
     PS_OUT="$("${ROOT_DIR}/oyuha" ps --cache "$T/cache")"
-    echo "$PS_OUT" | grep -q "$$"
+    echo "$PS_OUT" | grep -q 'live0001'
     echo "$PS_OUT" | grep -q 'ubuntu:noble'
     echo "$PS_OUT" | grep -q 'running'
-    if echo "$PS_OUT" | grep -q 'dead:1'; then
-        echo "stale container was not filtered by oyuha ps" >&2
+    if echo "$PS_OUT" | grep -qE 'dead0001|stop0001'; then
+        echo "stopped/stale container should not appear in default oyuha ps" >&2
         exit 1
     fi
-    if [[ -e "$T/cache/containers/999999" ]]; then
-        echo "stale container file was not removed by oyuha ps" >&2
+    # Dead container's upper/ data MUST be preserved and state reconciled to stopped
+    if [[ ! -f "$T/cache/containers/dead0001/upper/persist.txt" ]]; then
+        echo "dead container upper/ data was deleted" >&2
         exit 1
     fi
+    grep -q 'status=stopped' "$T/cache/containers/dead0001/state"
+
+    # `ps -a` shows all containers including stopped and exited(7)
+    PSA_OUT="$("${ROOT_DIR}/oyuha" ps -a --cache "$T/cache")"
+    echo "$PSA_OUT" | grep -q 'live0001'
+    echo "$PSA_OUT" | grep -q 'dead0001'
+    echo "$PSA_OUT" | grep -q 'stop0001'
+    echo "$PSA_OUT" | grep -q 'exited(7)'
+
+    # `ps -q` shows only running ID; `ps -aq` shows all IDs without header
+    PSQ_OUT="$("${ROOT_DIR}/oyuha" ps -q --cache "$T/cache")"
+    [[ "$PSQ_OUT" == "live0001" ]]
+    PSAQ_OUT="$("${ROOT_DIR}/oyuha" ps -aq --cache "$T/cache")"
+    echo "$PSAQ_OUT" | grep -q 'live0001'
+    echo "$PSAQ_OUT" | grep -q 'dead0001'
+    echo "$PSAQ_OUT" | grep -q 'stop0001'
+    if echo "$PSAQ_OUT" | grep -q 'CONTAINER'; then
+        echo "ps -aq should not print header" >&2
+        exit 1
+    fi
+
+    # `stop` on already-stopped container is idempotent; missing IDs fail cleanly
+    "${ROOT_DIR}/oyuha" stop --cache "$T/cache" stop0001
+    if "${ROOT_DIR}/oyuha" stop --cache "$T/cache" no_such_id 2>/dev/null; then
+        echo "expected failure stopping missing container" >&2; exit 1
+    fi
+    if "${ROOT_DIR}/oyuha" start --cache "$T/cache" no_such_id 2>/dev/null; then
+        echo "expected failure starting missing container" >&2; exit 1
+    fi
+    if "${ROOT_DIR}/oyuha" start --cache "$T/cache" live0001 2>/dev/null; then
+        echo "expected failure starting already-running container" >&2; exit 1
+    fi
+    if "${ROOT_DIR}/oyuha" stop --cache "$T/cache" ../escape 2>/dev/null; then
+        echo "expected failure for invalid container id" >&2; exit 1
+    fi
+
+    # `rm` refuses running container without -f, rejects traversal, deletes stopped container + upper/
+    if "${ROOT_DIR}/oyuha" rm --cache "$T/cache" live0001 2>/dev/null; then
+        echo "expected rm to refuse running container without -f" >&2; exit 1
+    fi
+    if "${ROOT_DIR}/oyuha" rm --cache "$T/cache" ../escape 2>/dev/null; then
+        echo "expected rm to reject invalid container id" >&2; exit 1
+    fi
+    "${ROOT_DIR}/oyuha" rm --cache "$T/cache" stop0001 dead0001
+    if [[ -e "$T/cache/containers/stop0001" || -e "$T/cache/containers/dead0001" ]]; then
+        echo "rm did not delete stopped container directories" >&2; exit 1
+    fi
+
+    # `create` initializes a stopped container and prints its ID; `run --rm` cleans up
+    mkdir -p "$T/empty_rootfs"
+    CREATED_ID="$("${ROOT_DIR}/oyuha" create --cache "$T/cache" "$T/empty_rootfs" /bin/sh)"
+    [[ -d "$T/cache/containers/${CREATED_ID}/upper" ]]
+    grep -q 'status=stopped' "$T/cache/containers/${CREATED_ID}/state"
+    "${ROOT_DIR}/oyuha" ps -aq --cache "$T/cache" | grep -q "^${CREATED_ID}$"
+    "${ROOT_DIR}/oyuha" rm --cache "$T/cache" "$CREATED_ID"
+    [[ ! -e "$T/cache/containers/${CREATED_ID}" ]]
+
+    # `run --rm` removes container directory even after exit/failure
+    "${ROOT_DIR}/oyuha" run --rm --cache "$T/rmcache" "$T/empty_rootfs" /bin/true >/dev/null 2>&1 || true
+    RM_LEFT="$("${ROOT_DIR}/oyuha" ps -aq --cache "$T/rmcache")"
+    [[ -z "$RM_LEFT" ]]
     echo "ALL CLI STATE TESTS PASSED"
 
     # CLI validation tests for -v / --volume

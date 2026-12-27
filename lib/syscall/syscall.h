@@ -26,6 +26,8 @@
 #define CLONE_NEWUSER   0x10000000
 #define CLONE_NEWPID    0x20000000
 #define CLONE_NEWNET    0x40000000
+#define SIGKILL       9
+#define SIGTERM       15
 #define SIGCHLD       17
 
 /* Mount flags for sys_mount / sys_umount2 */
@@ -86,6 +88,8 @@ long sys_fork(void);
 long sys_execve(const char *path, char *const argv[], char *const envp[]);
 long sys_wait4(long pid, int *status, long options, void *rusage);
 long sys_kill(long pid, long sig);
+long sys_nanosleep(const void *req, void *rem);
+long sys_getcwd(char *buf, unsigned long size);
 long sys_chdir(const char *path);
 long sys_chroot(const char *path);
 long sys_pivot_root(const char *new_root, const char *put_old);

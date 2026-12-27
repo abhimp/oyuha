@@ -32,6 +32,8 @@
 #define SYS_wait4       114
 #define SYS_clone       120
 #define SYS_prctl       172
+#define SYS_nanosleep   162
+#define SYS_getcwd      183
 #define SYS_mmap2       192
 #define SYS_pivot_root  217
 #define SYS_getdents64  220

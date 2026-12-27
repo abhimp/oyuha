@@ -22,10 +22,12 @@
 #define SYS_socket     41
 #define SYS_clone      56
 #define SYS_fork       57
+#define SYS_nanosleep  35
 #define SYS_execve     59
 #define SYS_exit       60
 #define SYS_wait4      61
 #define SYS_kill       62
+#define SYS_getcwd     79
 #define SYS_chdir      80
 #define SYS_getuid     102
 #define SYS_getgid     104
