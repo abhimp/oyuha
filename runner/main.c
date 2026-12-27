@@ -14,6 +14,7 @@
  */
 
 #include "std.h"
+#include "net.h"
 #include "json/json.h"
 #include "syscall/syscall.h"
 #include "pull.h"
@@ -159,37 +160,7 @@ static int write_id_map(const char *path, unsigned long host_id)
 
 static int bring_up_loopback(void)
 {
-    /* Linux struct ifreq: ifr_name[16] at offset 0, short ifr_flags at offset 16 */
-    unsigned char ifr[64];
-    unsigned long i;
-    long fd;
-    short flags;
-
-    for (i = 0; i < sizeof(ifr); i++) {
-        ifr[i] = 0;
-    }
-    ifr[0] = 'l';
-    ifr[1] = 'o';
-
-    fd = sys_socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) {
-        return -1;
-    }
-    if (sys_ioctl(fd, SIOCGIFFLAGS, ifr) < 0) {
-        (void)close(fd);
-        return -1;
-    }
-    flags = (short)((unsigned short)ifr[16] | ((unsigned short)ifr[17] << 8));
-    flags = (short)(flags | IFF_UP);
-    ifr[16] = (unsigned char)(flags & 0xFF);
-    ifr[17] = (unsigned char)((flags >> 8) & 0xFF);
-
-    if (sys_ioctl(fd, SIOCSIFFLAGS, ifr) < 0) {
-        (void)close(fd);
-        return -1;
-    }
-    (void)close(fd);
-    return 0;
+    return net_if_up("lo");
 }
 
 static void mkdir_ignore_exist(const char *path, long mode)

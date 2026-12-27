@@ -12,16 +12,28 @@ override RELEASE_DIR := $(abspath $(if $(RELEASE_DIR),$(RELEASE_DIR),$(ROOT_DIR)
 override OUT_DIR     := $(abspath $(if $(OUT_DIR),$(OUT_DIR),$(ROOT_DIR)))
 override LIB_DIR     := $(abspath $(if $(LIB_DIR),$(LIB_DIR),$(RELEASE_DIR)/lib))
 
-CFLAGS      ?= -Wall -Wextra -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pie
+DEBUG        ?= 0
+COMMON_FLAGS := -Wall -Wextra -ffreestanding -fno-builtin -fno-stack-protector -fno-pie
+DEBUG_CFLAGS := $(COMMON_FLAGS) -g3 -O0 -DDEBUG
+REL_CFLAGS   := $(COMMON_FLAGS) -O2 -fno-asynchronous-unwind-tables
+
+ifeq ($(DEBUG),1)
+CFLAGS       ?= $(DEBUG_CFLAGS)
+else
+CFLAGS       ?= $(REL_CFLAGS)
+endif
 LDFLAGS     ?= -nostdlib -nostartfiles -static -Wl,-e,_start -Wl,--build-id=none
 
 export CC AR CFLAGS LDFLAGS ROOT_DIR RELEASE_DIR LIB_DIR
 
-SUB_VARS := ROOT_DIR="$(ROOT_DIR)" RELEASE_DIR="$(RELEASE_DIR)" LIB_DIR="$(LIB_DIR)"
+SUB_VARS := ROOT_DIR="$(ROOT_DIR)" RELEASE_DIR="$(RELEASE_DIR)" LIB_DIR="$(LIB_DIR)" CFLAGS="$(CFLAGS)"
 
-.PHONY: all libs runner example run clean
+.PHONY: all debug libs runner example run clean
 
 all: libs runner example
+
+debug:
+	$(MAKE) DEBUG=1 CFLAGS="$(DEBUG_CFLAGS)" all
 
 libs:
 	$(MAKE) -C $(ROOT_DIR)/lib $(SUB_VARS) BUILD_DIR="$(BUILD_DIR)/lib"

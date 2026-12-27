@@ -16,7 +16,7 @@ IS_RELEASE  := $(if $(filter .,$(RELEASE_DIR)),0,1)
 INC_OUT     := $(RELEASE_DIR)/include
 LOCAL_CFLAGS := -I. $(CFLAGS)
 
-STD_SRCS    := std.c alloc.c syscall/syscall.c
+STD_SRCS    := std.c alloc.c net.c syscall/syscall.c
 JSON_SRCS   := json/json.c
 SHA_SRCS    := sha/sha256.c
 TAR_SRCS    := tar/gzip.c tar/tar.c
@@ -55,7 +55,7 @@ $(TAR_LIB): $(TAR_OBJS)
 
 headers:
 	@mkdir -p $(INC_OUT)/syscall $(INC_OUT)/json $(INC_OUT)/sha $(INC_OUT)/tar
-	cp std.h vdso.h $(INC_OUT)/
+	cp std.h net.h vdso.h $(INC_OUT)/
 	cp syscall/syscall.h $(INC_OUT)/syscall/
 	cp json/json.h $(INC_OUT)/json/
 	cp sha/sha256.h $(INC_OUT)/sha/
@@ -63,6 +63,7 @@ headers:
 
 $(BUILD_DIR)/std.o: std.c std.h vdso.h syscall/syscall.h
 $(BUILD_DIR)/alloc.o: alloc.c std.h syscall/syscall.h
+$(BUILD_DIR)/net.o: net.c net.h std.h syscall/syscall.h
 $(BUILD_DIR)/syscall/syscall.o: syscall/syscall.c syscall/syscall.h syscall/syscall_amd64.h syscall/syscall_arm64.h syscall/syscall_x86.h
 $(BUILD_DIR)/json/json.o: json/json.c json/json.h std.h
 $(BUILD_DIR)/sha/sha256.o: sha/sha256.c sha/sha256.h

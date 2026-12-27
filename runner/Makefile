@@ -24,7 +24,7 @@ $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(LOCAL_CFLAGS) $(LDFLAGS) -o $@ $(OBJS) -L$(LIB_DIR) -ltar -lsha -ljson -lstd
 
-$(BUILD_DIR)/main.o: main.c pull.h $(INC_DIR)/std.h $(INC_DIR)/json/json.h $(INC_DIR)/syscall/syscall.h
+$(BUILD_DIR)/main.o: main.c pull.h $(INC_DIR)/std.h $(INC_DIR)/net.h $(INC_DIR)/json/json.h $(INC_DIR)/syscall/syscall.h
 $(BUILD_DIR)/pull.o: pull.c pull.h $(INC_DIR)/std.h $(INC_DIR)/json/json.h $(INC_DIR)/sha/sha256.h $(INC_DIR)/tar/tar.h $(INC_DIR)/syscall/syscall.h
 
 $(BUILD_DIR)/%.o: %.c
