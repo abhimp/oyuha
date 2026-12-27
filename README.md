@@ -5,7 +5,7 @@ A minimal, rootless Linux container runner and image puller written entirely in 
 ## Features
 
 - **Zero libc / zero dynamic linking** — single static binary (`./oyuha`) targeting Linux `x86_64`, `i386`, and `arm64`.
-- **Rootless container runtime** — single-UID user namespace (`CLONE_NEWUSER`), mount/cgroup/UTS/IPC/PID isolation, `/proc`, read-only `/sys`, minimal `/dev` bind mounts, `pivot_root` (with `chroot` fallback), `PR_SET_NO_NEW_PRIVS`, `chdir`, and direct `execve`.
+- **Rootless container runtime** — single-UID user namespace (`CLONE_NEWUSER`), mount/cgroup/UTS/IPC/PID isolation, `/proc`, read-only `/sys`, minimal `/dev` bind mounts, `-v`/`--volume` bind mounts (`host:container[:ro|rw]`), `pivot_root` (with `chroot` fallback), `PR_SET_NO_NEW_PRIVS`, `chdir`, and direct `execve`.
 - **Network modes** — `--net=host` (default, shares host network) and `--net=none` (isolated network namespace with loopback brought up).
 - **Modular pure C image puller (`runner/{http,pull,unpack}.{c,h}`):**
   - `http.{c,h}` — `curl`/`wget` transport via `exec_cmd()` and HTTP/1.x + HTTP/2 header parsing.
@@ -59,6 +59,7 @@ Optional overrides: `CC`, `AR`, `CFLAGS`, `LDFLAGS`, `ROOT_DIR`, `BUILD_DIR`, `R
 ./oyuha ps                             # list running containers
 ./oyuha --net=none ubuntu:noble bash   # isolated netns (loopback only)
 ./oyuha --pull ubuntu:noble bash       # force re-pull from registry
+./oyuha -v ./data:/data:ro ubuntu:noble ls /data  # bind-mount host dir read-only
 ./oyuha ./my_rootfs /bin/sh            # run a local rootfs directory
 ```
 

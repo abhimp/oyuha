@@ -388,4 +388,25 @@ if [[ -x "${ROOT_DIR}/oyuha" ]]; then
         exit 1
     fi
     echo "ALL CLI STATE TESTS PASSED"
+
+    # CLI validation tests for -v / --volume
+    mkdir -p "$T/empty_rootfs" "$T/vol_src"
+    if "${ROOT_DIR}/oyuha" -v "no_colon" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+        echo "expected failure for volume missing colon" >&2; exit 1
+    fi
+    if "${ROOT_DIR}/oyuha" -v "$T/vol_src:relative/path" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+        echo "expected failure for relative volume container path" >&2; exit 1
+    fi
+    if "${ROOT_DIR}/oyuha" -v "$T/vol_src:/a/../b" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+        echo "expected failure for '..' in volume container path" >&2; exit 1
+    fi
+    if "${ROOT_DIR}/oyuha" -v "$T/vol_src:/" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+        echo "expected failure for volume mounted on '/'" >&2; exit 1
+    fi
+    if "${ROOT_DIR}/oyuha" -v "$T/vol_src:/data:bad" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+        echo "expected failure for invalid volume mode" >&2; exit 1
+    fi
+    VOL_ERR="$("${ROOT_DIR}/oyuha" --volume="$T/does_not_exist:/data:ro" "$T/empty_rootfs" /bin/true 2>&1 || true)"
+    echo "$VOL_ERR" | grep -q "volume source not found"
+    echo "ALL CLI VOLUME TESTS PASSED"
 fi

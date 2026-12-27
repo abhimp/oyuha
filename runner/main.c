@@ -23,9 +23,16 @@
 #include "state.h"
 
 #define ERR_EACCES (-13)
+#define ERR_EEXIST (-17)
 
 #define NET_HOST 0
 #define NET_NONE 1
+
+struct volume_mount {
+    char *src;
+    char *dst;
+    int read_only;
+};
 
 static int streq(const char *a, const char *b)
 {
@@ -453,6 +460,7 @@ static void print_usage(int fd)
         "  --pull            Force re-pulling from registry\n"
         "  --hostname NAME   Override container hostname\n"
         "  --config FILE     Path to OCI image config JSON\n"
+        "  -v, --volume SPEC Bind mount host:container[:ro|rw] (repeatable)\n"
         "  -h, --help        Show this help message\n";
     unsigned long len = cstr_len(msg);
     unsigned long w = 0;
@@ -473,6 +481,285 @@ static void free_str_list(char **arr, unsigned long len)
         free(arr[i]);
     }
     free(arr);
+}
+
+static char *dup_range(const char *s, unsigned long len)
+{
+    char *out = (char *)malloc(len + 1);
+    unsigned long i;
+    if (!out) {
+        return (char *)0;
+    }
+    for (i = 0; i < len; i++) {
+        out[i] = s[i];
+    }
+    out[len] = '\0';
+    return out;
+}
+
+static int has_dotdot_component(const char *path)
+{
+    const char *p = path;
+    while (*p) {
+        const char *seg;
+        unsigned long slen = 0;
+        while (*p == '/') p++;
+        seg = p;
+        while (*p && *p != '/') {
+            p++;
+            slen++;
+        }
+        if (slen == 2 && seg[0] == '.' && seg[1] == '.') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void free_volumes(struct volume_mount *vols, unsigned long len)
+{
+    unsigned long i;
+    if (!vols) {
+        return;
+    }
+    for (i = 0; i < len; i++) {
+        free(vols[i].src);
+        free(vols[i].dst);
+    }
+    free(vols);
+}
+
+static int parse_and_push_volume(struct volume_mount **vols, unsigned long *len,
+                                 unsigned long *cap, const char *spec)
+{
+    unsigned long slen = cstr_len(spec);
+    unsigned long c1 = slen;
+    unsigned long c2 = slen;
+    unsigned long i;
+    const char *src_p;
+    const char *dst_p;
+    unsigned long src_len;
+    unsigned long dst_len;
+    const char *dst_trim;
+    unsigned long dst_trim_len;
+    int read_only = 0;
+    struct volume_mount v;
+
+    for (i = 0; i < slen; i++) {
+        if (spec[i] == ':') {
+            c1 = i;
+            break;
+        }
+    }
+    if (c1 == 0 || c1 >= slen) {
+        eprint("oyuha: invalid volume spec (expected host:container[:ro|rw]): ");
+        eprint(spec);
+        eprint("\n");
+        return -1;
+    }
+
+    for (i = c1 + 1; i < slen; i++) {
+        if (spec[i] == ':') {
+            c2 = i;
+            break;
+        }
+    }
+
+    src_p = spec;
+    src_len = c1;
+    dst_p = spec + c1 + 1;
+    dst_len = (c2 < slen) ? (c2 - (c1 + 1)) : (slen - (c1 + 1));
+
+    if (c2 < slen) {
+        const char *mode = spec + c2 + 1;
+        if (streq(mode, "ro")) {
+            read_only = 1;
+        } else if (streq(mode, "rw")) {
+            read_only = 0;
+        } else {
+            eprint("oyuha: invalid volume mode (use ro or rw): ");
+            eprint(spec);
+            eprint("\n");
+            return -1;
+        }
+    }
+
+    if (dst_len == 0 || dst_p[0] != '/') {
+        eprint("oyuha: volume container path must be absolute: ");
+        eprint(spec);
+        eprint("\n");
+        return -1;
+    }
+
+    dst_trim = dst_p;
+    dst_trim_len = dst_len;
+    while (dst_trim_len > 0 && dst_trim[0] == '/') {
+        dst_trim++;
+        dst_trim_len--;
+    }
+    while (dst_trim_len > 0 && dst_trim[dst_trim_len - 1] == '/') {
+        dst_trim_len--;
+    }
+    if (dst_trim_len == 0) {
+        eprint("oyuha: cannot mount volume directly on '/': ");
+        eprint(spec);
+        eprint("\n");
+        return -1;
+    }
+
+    v.src = dup_range(src_p, src_len);
+    v.dst = dup_range(dst_trim, dst_trim_len);
+    v.read_only = read_only;
+    if (!v.src || !v.dst) {
+        free(v.src);
+        free(v.dst);
+        return -1;
+    }
+    if (has_dotdot_component(v.dst)) {
+        eprint("oyuha: volume container path must not contain '..': ");
+        eprint(spec);
+        eprint("\n");
+        free(v.src);
+        free(v.dst);
+        return -1;
+    }
+
+    if (*len == *cap) {
+        unsigned long ncap = (*cap == 0) ? 4 : (*cap * 2);
+        struct volume_mount *nv = (struct volume_mount *)realloc(*vols, ncap * sizeof(*nv));
+        if (!nv) {
+            free(v.src);
+            free(v.dst);
+            return -1;
+        }
+        *vols = nv;
+        *cap = ncap;
+    }
+    (*vols)[(*len)++] = v;
+    return 0;
+}
+
+static int mkdir_p(const char *path)
+{
+    char *tmp = str_dup(path);
+    unsigned long i;
+    long r;
+    if (!tmp) {
+        return -1;
+    }
+    for (i = 1; tmp[i] != '\0'; i++) {
+        if (tmp[i] == '/') {
+            tmp[i] = '\0';
+            r = sys_mkdirat(AT_FDCWD, tmp, 0755);
+            tmp[i] = '/';
+            if (r < 0 && r != ERR_EEXIST) {
+                free(tmp);
+                return -1;
+            }
+        }
+    }
+    r = sys_mkdirat(AT_FDCWD, tmp, 0755);
+    free(tmp);
+    return (r < 0 && r != ERR_EEXIST) ? -1 : 0;
+}
+
+static int ensure_parent_dir_path(char *full_path)
+{
+    unsigned long len = cstr_len(full_path);
+    unsigned long slash = len;
+    while (slash > 0 && full_path[slash - 1] != '/') {
+        slash--;
+    }
+    if (slash <= 1) {
+        return 0;
+    }
+    full_path[slash - 1] = '\0';
+    {
+        int rc = mkdir_p(full_path);
+        full_path[slash - 1] = '/';
+        return rc;
+    }
+}
+
+static int setup_volumes(const char *rootfs, const struct volume_mount *vols,
+                         unsigned long vol_len)
+{
+    unsigned long i;
+
+    for (i = 0; i < vol_len; i++) {
+        const struct volume_mount *v = &vols[i];
+        char *target = join_path(rootfs, v->dst);
+        long dfd;
+        int is_dir;
+
+        if (!target) {
+            return -1;
+        }
+
+        dfd = open(v->src, O_RDONLY | O_DIRECTORY, 0);
+        if (dfd >= 0) {
+            (void)close(dfd);
+            is_dir = 1;
+        } else {
+            is_dir = 0;
+        }
+
+        if (is_dir) {
+            if (mkdir_p(target) != 0) {
+                eprint("oyuha: failed to create volume target dir: /");
+                eprint(v->dst);
+                eprint("\n");
+                free(target);
+                return -1;
+            }
+        } else {
+            if (ensure_parent_dir_path(target) != 0) {
+                eprint("oyuha: failed to create parent dir for volume: /");
+                eprint(v->dst);
+                eprint("\n");
+                free(target);
+                return -1;
+            }
+            if (!path_exists(target)) {
+                long fd = create(target, 0644);
+                if (fd < 0) {
+                    eprint("oyuha: failed to create volume target file: /");
+                    eprint(v->dst);
+                    eprint("\n");
+                    free(target);
+                    return -1;
+                }
+                (void)close(fd);
+            }
+        }
+
+        if (sys_mount(v->src, target, (const char *)0, MS_BIND | MS_REC, (const void *)0) < 0) {
+            eprint("oyuha: failed to bind mount volume: ");
+            eprint(v->src);
+            eprint(" -> /");
+            eprint(v->dst);
+            eprint("\n");
+            free(target);
+            return -1;
+        }
+        (void)sys_mount((const char *)0, target, (const char *)0, MS_REC | MS_SLAVE, (const void *)0);
+        if (v->read_only) {
+            if (sys_mount((const char *)0, target, (const char *)0,
+                          MS_BIND | MS_REMOUNT | MS_RDONLY | MS_REC, (const void *)0) < 0 &&
+                sys_mount((const char *)0, target, (const char *)0,
+                          MS_BIND | MS_REMOUNT | MS_RDONLY, (const void *)0) < 0) {
+                eprint("oyuha: failed to remount volume read-only: /");
+                eprint(v->dst);
+                eprint("\n");
+                free(target);
+                return -1;
+            }
+        }
+
+        free(target);
+    }
+
+    return 0;
 }
 
 static int switch_root(const char *rootfs)
@@ -526,7 +813,9 @@ static char *format_image_label(const struct oyuha_image_ref *ref)
 
 static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
                       const char *config_path, const char *cache_dir,
-                      const char *image_label, int cmd_argc, char **cmd_in)
+                      const char *image_label,
+                      const struct volume_mount *vols, unsigned long vol_len,
+                      int cmd_argc, char **cmd_in)
 {
     char **envp = (char **)0;
     unsigned long env_len = 0, env_cap = 0;
@@ -547,6 +836,15 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
         eprint(rootfs);
         eprint("\n");
         return 1;
+    }
+
+    for (i = 0; (unsigned long)i < vol_len; i++) {
+        if (!path_exists(vols[i].src)) {
+            eprint("oyuha: volume source not found: ");
+            eprint(vols[i].src);
+            eprint("\n");
+            return 1;
+        }
     }
 
     if (config_path) {
@@ -675,6 +973,10 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
 
         setup_mounts(rootfs);
 
+        if (setup_volumes(rootfs, vols, vol_len) < 0) {
+            sys_exit(125);
+        }
+
         if (switch_root(rootfs) < 0) {
             eprint("oyuha: pivot_root/chroot failed\n");
             sys_exit(125);
@@ -733,6 +1035,8 @@ int main(void)
     const char *hostname = (const char *)0;
     const char *config_path = (const char *)0;
     const char *cache_arg = (const char *)0;
+    struct volume_mount *vols = (struct volume_mount *)0;
+    unsigned long vol_len = 0, vol_cap = 0;
     const char *target;
 
     if (argc < 2) {
@@ -818,13 +1122,27 @@ int main(void)
         } else if (streq(a, "--config") && i + 1 < argc) {
             config_path = argv[i + 1];
             i += 2;
+        } else if ((streq(a, "-v") || streq(a, "--volume")) && i + 1 < argc) {
+            if (parse_and_push_volume(&vols, &vol_len, &vol_cap, argv[i + 1]) != 0) {
+                free_volumes(vols, vol_len);
+                return 1;
+            }
+            i += 2;
+        } else if (starts_with(a, "--volume=")) {
+            if (parse_and_push_volume(&vols, &vol_len, &vol_cap, a + 9) != 0) {
+                free_volumes(vols, vol_len);
+                return 1;
+            }
+            i++;
         } else if (streq(a, "-h") || streq(a, "--help")) {
+            free_volumes(vols, vol_len);
             print_usage(STDOUT_FD);
             return 0;
         } else if (streq(a, "--")) {
             i++;
             break;
         } else if (starts_with(a, "-")) {
+            free_volumes(vols, vol_len);
             eprint("oyuha: unknown option: ");
             eprint(a);
             eprint("\n");
@@ -835,6 +1153,7 @@ int main(void)
     }
 
     if (i >= argc) {
+        free_volumes(vols, vol_len);
         print_usage(STDERR_FD);
         return 1;
     }
@@ -845,8 +1164,10 @@ int main(void)
     if (force_run || path_exists(target)) {
         const char *hn = hostname ? hostname : "oyuha";
         char *cdir = cache_arg ? str_dup(cache_arg) : default_cache_dir();
-        int rc = run_rootfs(target, net_mode, hn, config_path, cdir, target, argc - i, argv + i);
+        int rc = run_rootfs(target, net_mode, hn, config_path, cdir, target,
+                            vols, vol_len, argc - i, argv + i);
         free(cdir);
+        free_volumes(vols, vol_len);
         return rc;
     }
 
@@ -863,6 +1184,7 @@ int main(void)
         int rc;
 
         if (!cache_dir) {
+            free_volumes(vols, vol_len);
             return 1;
         }
         if (image_ref_parse(target, &ref) != 0) {
@@ -870,6 +1192,7 @@ int main(void)
             eprint(target);
             eprint("\n");
             free(cache_dir);
+            free_volumes(vols, vol_len);
             return 1;
         }
 
@@ -882,6 +1205,7 @@ int main(void)
         if (!images_dir || !img_dir || !rootfs_dir || !ready_path || !cfg_path || !img_label) {
             free(img_label); free(cfg_path); free(ready_path); free(rootfs_dir);
             free(img_dir); free(images_dir); free(cache_dir);
+            free_volumes(vols, vol_len);
             image_ref_free(&ref);
             return 1;
         }
@@ -890,6 +1214,7 @@ int main(void)
             if (pull_image(&ref, cache_dir, img_dir) != 0) {
                 free(img_label); free(cfg_path); free(ready_path); free(rootfs_dir);
                 free(img_dir); free(images_dir); free(cache_dir);
+                free_volumes(vols, vol_len);
                 image_ref_free(&ref);
                 return 1;
             }
@@ -899,7 +1224,7 @@ int main(void)
         rc = run_rootfs(rootfs_dir, net_mode,
                         hostname ? hostname : ref.hostname,
                         config_path ? config_path : cfg_path,
-                        cache_dir, img_label,
+                        cache_dir, img_label, vols, vol_len,
                         argc - i, argv + i);
 
         free(img_label);
@@ -909,6 +1234,7 @@ int main(void)
         free(img_dir);
         free(images_dir);
         free(cache_dir);
+        free_volumes(vols, vol_len);
         image_ref_free(&ref);
         return rc;
     }
