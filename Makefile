@@ -28,7 +28,7 @@ export CC AR CFLAGS LDFLAGS ROOT_DIR RELEASE_DIR LIB_DIR
 
 SUB_VARS := ROOT_DIR="$(ROOT_DIR)" RELEASE_DIR="$(RELEASE_DIR)" LIB_DIR="$(LIB_DIR)" CFLAGS="$(CFLAGS)"
 
-.PHONY: all debug libs runner example run clean
+.PHONY: all debug libs runner example test run clean
 
 all: libs runner example
 
@@ -43,6 +43,9 @@ runner: libs
 
 example: libs
 	$(MAKE) -C $(ROOT_DIR)/example $(SUB_VARS) BUILD_DIR="$(BUILD_DIR)/example" OUT_DIR="$(OUT_DIR)"
+
+test: libs
+	$(ROOT_DIR)/tests/run_tests.sh
 
 run: example
 	$(OUT_DIR)/hello

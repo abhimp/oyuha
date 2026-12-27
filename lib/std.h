@@ -1,5 +1,5 @@
-#ifndef UTILITY_STD_H
-#define UTILITY_STD_H
+#ifndef LIB_STD_H
+#define LIB_STD_H
 
 /* Standard file descriptors */
 #define STDIN_FD  0
@@ -10,9 +10,14 @@
 #define O_RDONLY  00000000
 #define O_WRONLY  00000001
 #define O_RDWR    00000002
-#define O_CREAT   00000100
-#define O_TRUNC   00001000
-#define O_APPEND  00002000
+#define O_CREAT     00000100
+#define O_TRUNC     00001000
+#define O_APPEND    00002000
+#if defined(__aarch64__)
+#define O_DIRECTORY 00040000
+#else
+#define O_DIRECTORY 00200000
+#endif
 
 /* Seek origins */
 #define SEEK_SET  0
@@ -50,4 +55,4 @@ long print_str(const char *s);
 long print_ulong(unsigned long val);
 int get_unix_time(unsigned long *sec_out);
 
-#endif /* UTILITY_STD_H */
+#endif /* LIB_STD_H */

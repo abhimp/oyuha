@@ -52,15 +52,16 @@ jobs:
 
       - name: Build libraries, runner, and example
         run: |
-          make clean all CC="${{ matrix.cc }}" AR="${{ matrix.ar }}"
+          make clean all CC="${{ matrix.cc }}" AR="${{ matrix.ar }}" OUT_DIR=out
 
-      - name: Smoke test (native amd64)
+      - name: Test & smoke test (native amd64)
         if: matrix.run_tests
         run: |
           ./out/hello
           ./out/oyuha --help
           ./out/oyuha has /tmp
           ldd ./out/oyuha 2>&1 | grep -q "not a dynamic executable"
+          ./tests/run_tests.sh
 
       - name: Package release archive
         run: |

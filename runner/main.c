@@ -211,20 +211,18 @@ static void setup_mounts(const char *rootfs)
 
     if (sys_mount("/sys", p_sys, (const char *)0, MS_BIND | MS_REC, (const void *)0) == 0) {
         (void)sys_mount((const char *)0, p_sys, (const char *)0, MS_REC | MS_SLAVE, (const void *)0);
+        (void)sys_mount((const char *)0, p_sys, (const char *)0, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_REC, (const void *)0);
     } else {
         (void)sys_mount("/sys", p_sys, (const char *)0, MS_BIND, (const void *)0);
+        (void)sys_mount((const char *)0, p_sys, (const char *)0, MS_BIND | MS_REMOUNT | MS_RDONLY, (const void *)0);
     }
 
     for (i = 0; devs[i]; i++) {
         char *src = join_path("/dev", devs[i]);
         char *dst = join_path(p_dev, devs[i]);
-        if (src && dst) {
-            long probe = open(src, O_RDONLY, 0);
-            if (probe >= 0) {
-                (void)close(probe);
-                ensure_empty_file(dst);
-                (void)sys_mount(src, dst, (const char *)0, MS_BIND, (const void *)0);
-            }
+        if (src && dst && sys_faccessat(AT_FDCWD, src, F_OK, 0) == 0) {
+            ensure_empty_file(dst);
+            (void)sys_mount(src, dst, (const char *)0, MS_BIND, (const void *)0);
         }
         free(src);
         free(dst);
@@ -472,6 +470,33 @@ static void free_str_list(char **arr, unsigned long len)
     free(arr);
 }
 
+static int switch_root(const char *rootfs)
+{
+    char *old_root = join_path(rootfs, ".oyuha_old_root");
+    int used_pivot = 0;
+
+    if (old_root &&
+        sys_mount(rootfs, rootfs, (const char *)0, MS_BIND | MS_REC, (const void *)0) == 0) {
+        mkdir_ignore_exist(old_root, 0700);
+        if (sys_pivot_root(rootfs, old_root) == 0) {
+            used_pivot = 1;
+        }
+    }
+    free(old_root);
+
+    if (used_pivot) {
+        if (sys_chdir("/") < 0) {
+            return -1;
+        }
+        (void)sys_umount2("/.oyuha_old_root", MNT_DETACH);
+        (void)sys_unlinkat(AT_FDCWD, "/.oyuha_old_root", AT_REMOVEDIR);
+        return 0;
+    }
+
+    /* Fallback if pivot_root is unavailable in this environment */
+    return sys_chroot(rootfs);
+}
+
 static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
                       const char *config_path, int cmd_argc, char **cmd_in)
 {
@@ -621,8 +646,8 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
 
         setup_mounts(rootfs);
 
-        if (sys_chroot(rootfs) < 0) {
-            eprint("oyuha: chroot failed\n");
+        if (switch_root(rootfs) < 0) {
+            eprint("oyuha: pivot_root/chroot failed\n");
             sys_exit(125);
         }
         if (sys_chdir(workdir) < 0) {
@@ -631,6 +656,9 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
                 sys_exit(125);
             }
         }
+
+        /* Prevent gaining new privileges via setuid or file capabilities */
+        (void)sys_prctl(PR_SET_NO_NEW_PRIVS, 1UL, 0UL, 0UL, 0UL);
 
         child_rc = exec_in_path(cmd_argv, envp, path_env);
         eprint("oyuha: failed to execute: ");

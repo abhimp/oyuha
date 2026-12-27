@@ -590,18 +590,29 @@ static char *fetch_bearer_token(enum dl_tool tool, const char *www_auth,
 
 static int verify_sha256_file(const char *path, const char *digest)
 {
-    unsigned long len = 0;
-    unsigned char *data;
+    unsigned char buf[8192];
+    struct sha256_ctx ctx;
     unsigned char sum[SHA256_DIGEST_SIZE];
     char hex[SHA256_HEX_SIZE];
+    long fd;
+    long n;
 
     if (!starts_with_ci(digest, "sha256:")) {
         return 0; /* non-sha256 digest skipped */
     }
-    data = read_file_all(path, &len);
-    if (!data) return -1;
-    sha256_sum(data, len, sum);
-    free(data);
+    fd = open(path, O_RDONLY, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    sha256_init(&ctx);
+    while ((n = read(fd, buf, sizeof(buf))) > 0) {
+        sha256_update(&ctx, buf, (unsigned long)n);
+    }
+    (void)close(fd);
+    if (n < 0) {
+        return -1;
+    }
+    sha256_final(&ctx, sum);
     sha256_hex(sum, hex);
     if (!streq(hex, digest + 7)) {
         log_err("[oyuha] sha256 mismatch for ");
@@ -634,13 +645,10 @@ static char *fetch_blob(enum dl_tool tool, const struct oyuha_image_ref *ref,
     char *url;
     char *www_auth = (char *)0;
     int status;
-    long probe;
 
     if (!blob_path) return (char *)0;
 
-    probe = open(blob_path, O_RDONLY, 0);
-    if (probe >= 0) {
-        (void)close(probe);
+    if (sys_faccessat(AT_FDCWD, blob_path, F_OK, 0) == 0) {
         if (verify_sha256_file(blob_path, digest) == 0) {
             return blob_path;
         }

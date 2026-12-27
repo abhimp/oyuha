@@ -1,12 +1,12 @@
-#ifndef UTILITY_SYSCALL_X86_H
-#define UTILITY_SYSCALL_X86_H
+#ifndef LIB_SYSCALL_X86_H
+#define LIB_SYSCALL_X86_H
 
-#ifndef UTILITY_SYSCALL_IMPL
+#ifndef LIB_SYSCALL_IMPL
 #error "syscall_x86.h may only be included from syscall.c"
 #endif
 
 #if !defined(__linux__) || !defined(__i386__)
-#error "utility/syscall/syscall_x86.h targets Linux x86 (i386)."
+#error "lib/syscall/syscall_x86.h targets Linux x86 (i386)."
 #endif
 
 /* Linux x86 (i386) syscall numbers */
@@ -28,19 +28,23 @@
 #define SYS_chroot     61
 #define SYS_sethostname 74
 #define SYS_munmap     91
-#define SYS_wait4      114
-#define SYS_clone      120
-#define SYS_mmap2      192
-#define SYS_exit_group 252
-#define SYS_openat     295
-#define SYS_mkdirat    296
-#define SYS_unlinkat   301
-#define SYS_linkat     303
-#define SYS_symlinkat  304
-#define SYS_fchmodat   306
-#define SYS_faccessat  307
-#define SYS_unshare    310
-#define SYS_dup3       330
+#define SYS_wait4       114
+#define SYS_clone       120
+#define SYS_prctl       172
+#define SYS_mmap2       192
+#define SYS_pivot_root  217
+#define SYS_getdents64  220
+#define SYS_exit_group  252
+#define SYS_openat      295
+#define SYS_mkdirat     296
+#define SYS_unlinkat    301
+#define SYS_linkat      303
+#define SYS_symlinkat   304
+#define SYS_readlinkat  305
+#define SYS_fchmodat    306
+#define SYS_faccessat   307
+#define SYS_unshare     310
+#define SYS_dup3        330
 #define SYS_socket     359
 
 long syscall0(long num)
@@ -197,4 +201,4 @@ long syscall6(long num, long a1, long a2, long a3,
     return ret;
 }
 
-#endif /* UTILITY_SYSCALL_X86_H */
+#endif /* LIB_SYSCALL_X86_H */

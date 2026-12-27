@@ -513,12 +513,176 @@ static int starts_with(const char *s, const char *prefix)
     return 1;
 }
 
+static int streq_tar(const char *a, const char *b)
+{
+    while (*a && *b && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+/* Check whether a relative symlink target escapes above `parent_depth`. */
+static int link_escapes_root(const char *target, long parent_depth)
+{
+    long depth = parent_depth;
+    const char *p = target;
+
+    if (!target || target[0] == '/') {
+        return 1; /* absolute symlink escapes rootfs on host */
+    }
+    while (*p) {
+        const char *seg = p;
+        unsigned long slen = 0;
+        while (*p && *p != '/') {
+            p++;
+            slen++;
+        }
+        if (slen == 0 || (slen == 1 && seg[0] == '.')) {
+            /* no change */
+        } else if (slen == 2 && seg[0] == '.' && seg[1] == '.') {
+            depth--;
+            if (depth < 0) {
+                return 1;
+            }
+        } else {
+            depth++;
+        }
+        if (*p == '/') {
+            p++;
+        }
+    }
+    return 0;
+}
+
+/* Reject traversing through any existing symlink component that escapes dest_dir. */
+static int check_no_symlink_escape(const char *dest_dir, const char *rel)
+{
+    char *full = join_path(dest_dir, rel);
+    unsigned long dlen = cstr_len(dest_dir);
+    unsigned long start = dlen;
+    unsigned long i;
+    long depth = 0;
+    char lbuf[4096];
+
+    if (!full) {
+        return TAR_ERR_NOMEM;
+    }
+    if (dlen > 0 && dest_dir[dlen - 1] != '/') {
+        start++;
+    }
+
+    for (i = start; full[i] != '\0'; i++) {
+        if (full[i] == '/' && i > start) {
+            long r;
+            full[i] = '\0';
+            r = sys_readlinkat(AT_FDCWD, full, lbuf, sizeof(lbuf) - 1);
+            if (r >= 0) {
+                lbuf[r] = '\0';
+                if (link_escapes_root(lbuf, depth)) {
+                    full[i] = '/';
+                    free(full);
+                    return TAR_ERR_PATH;
+                }
+            }
+            full[i] = '/';
+            depth++;
+        }
+    }
+
+    free(full);
+    return TAR_OK;
+}
+
+/* Linux UAPI linux_dirent64 layout (identical on amd64, arm64, i386) */
+struct tar_dirent64 {
+    unsigned long long d_ino;
+    long long          d_off;
+    unsigned short     d_reclen;
+    unsigned char      d_type;
+    char               d_name[1];
+};
+
+static int clear_dir_contents(const char *dir_path, int depth);
+
+static int rm_rf_path(const char *path, int depth)
+{
+    long r;
+    if (depth > 64) {
+        return TAR_ERR_IO;
+    }
+    r = sys_unlinkat(AT_FDCWD, path, 0);
+    if (r == 0 || r == ERR_ENOENT) {
+        return TAR_OK;
+    }
+    if (r == ERR_EISDIR) {
+        int rc;
+        (void)sys_fchmodat(AT_FDCWD, path, 0755);
+        rc = clear_dir_contents(path, depth + 1);
+        if (rc != TAR_OK) {
+            return rc;
+        }
+        r = sys_unlinkat(AT_FDCWD, path, AT_REMOVEDIR);
+        return (r == 0 || r == ERR_ENOENT) ? TAR_OK : TAR_ERR_IO;
+    }
+    return TAR_ERR_IO;
+}
+
+static int clear_dir_contents(const char *dir_path, int depth)
+{
+    unsigned char buf[4096];
+    long fd;
+    long nread;
+    int rc = TAR_OK;
+
+    if (depth > 64) {
+        return TAR_ERR_IO;
+    }
+    (void)sys_fchmodat(AT_FDCWD, dir_path, 0755);
+    fd = open(dir_path, O_RDONLY | O_DIRECTORY, 0);
+    if (fd < 0) {
+        return (fd == ERR_ENOENT) ? TAR_OK : TAR_ERR_IO;
+    }
+
+    while ((nread = sys_getdents64(fd, buf, sizeof(buf))) > 0) {
+        long pos = 0;
+        while (pos < nread) {
+            const struct tar_dirent64 *d = (const struct tar_dirent64 *)(buf + pos);
+            const char *name = d->d_name;
+            if (!streq_tar(name, ".") && !streq_tar(name, "..")) {
+                char *child = join_path(dir_path, name);
+                if (!child) {
+                    (void)close(fd);
+                    return TAR_ERR_NOMEM;
+                }
+                rc = rm_rf_path(child, depth + 1);
+                free(child);
+                if (rc != TAR_OK) {
+                    (void)close(fd);
+                    return rc;
+                }
+            }
+            pos += (long)d->d_reclen;
+        }
+    }
+
+    (void)close(fd);
+    return (nread < 0) ? TAR_ERR_IO : TAR_OK;
+}
+
+struct extract_ctx {
+    const char *dest_dir;
+    int whiteouts_only;
+};
+
 static int extract_cb(const struct tar_entry *e, void *user)
 {
-    const char *dest_dir = (const char *)user;
+    const struct extract_ctx *ctx = (const struct extract_ctx *)user;
+    const char *dest_dir = ctx->dest_dir;
     const char *rel = sanitize_rel_path(e->name);
     char *full;
     const char *base;
+    int is_whiteout;
     int rc = TAR_OK;
 
     if (!rel) {
@@ -526,6 +690,11 @@ static int extract_cb(const struct tar_entry *e, void *user)
     }
     if (rel[0] == '\0') {
         return TAR_OK; /* root dir "." */
+    }
+
+    rc = check_no_symlink_escape(dest_dir, rel);
+    if (rc != TAR_OK) {
+        return rc;
     }
 
     /* Strip trailing '/' for path operations */
@@ -552,30 +721,40 @@ static int extract_cb(const struct tar_entry *e, void *user)
         }
     }
 
-    if (starts_with(base, ".wh.")) {
-        /* Note: .wh..wh..opq recursive clearing requires getdents64 (not added yet) */
-        if (!starts_with(base, ".wh..wh.")) {
-            const char *target_name = base + 4;
+    is_whiteout = starts_with(base, ".wh.");
+    if (ctx->whiteouts_only) {
+        if (is_whiteout) {
             unsigned long dir_len = (unsigned long)(base - full);
-            char *target = (char *)malloc(dir_len + cstr_len(target_name) + 1);
-            if (!target) {
-                free(full);
-                return TAR_ERR_NOMEM;
-            }
-            {
-                unsigned long i;
-                for (i = 0; i < dir_len; i++) target[i] = full[i];
-                for (i = 0; target_name[i] != '\0'; i++) target[dir_len + i] = target_name[i];
-                target[dir_len + i] = '\0';
-            }
-            {
-                long r = sys_unlinkat(AT_FDCWD, target, 0);
-                if (r == ERR_EISDIR) {
-                    (void)sys_unlinkat(AT_FDCWD, target, AT_REMOVEDIR);
+            if (streq_tar(base, ".wh..wh..opq")) {
+                char *parent = dup_bytes(full, dir_len > 1 ? dir_len - 1 : dir_len);
+                if (!parent) {
+                    free(full);
+                    return TAR_ERR_NOMEM;
                 }
+                rc = clear_dir_contents(parent, 0);
+                free(parent);
+            } else if (!starts_with(base, ".wh..wh.")) {
+                const char *target_name = base + 4;
+                char *target = (char *)malloc(dir_len + cstr_len(target_name) + 1);
+                if (!target) {
+                    free(full);
+                    return TAR_ERR_NOMEM;
+                }
+                {
+                    unsigned long i;
+                    for (i = 0; i < dir_len; i++) target[i] = full[i];
+                    for (i = 0; target_name[i] != '\0'; i++) target[dir_len + i] = target_name[i];
+                    target[dir_len + i] = '\0';
+                }
+                rc = rm_rf_path(target, 0);
+                free(target);
             }
-            free(target);
         }
+        free(full);
+        return rc;
+    }
+
+    if (is_whiteout) {
         free(full);
         return TAR_OK;
     }
@@ -618,6 +797,8 @@ static int extract_cb(const struct tar_entry *e, void *user)
             const char *trel = sanitize_rel_path(e->linkname);
             char *target;
             if (!trel || trel[0] == '\0') { rc = TAR_ERR_PATH; break; }
+            rc = check_no_symlink_escape(dest_dir, trel);
+            if (rc != TAR_OK) break;
             rc = ensure_parent_dir(full);
             if (rc != TAR_OK) break;
             target = join_path(dest_dir, trel);
@@ -643,6 +824,7 @@ static int extract_cb(const struct tar_entry *e, void *user)
 
 int tar_extract(const void *data, unsigned long len, const char *dest_dir)
 {
+    struct extract_ctx ctx;
     char *root;
     int rc;
     if (!data || !dest_dir || dest_dir[0] == '\0') {
@@ -657,7 +839,15 @@ int tar_extract(const void *data, unsigned long len, const char *dest_dir)
     if (rc != TAR_OK) {
         return rc;
     }
-    return tar_iterate(data, len, extract_cb, (void *)dest_dir);
+    /* OCI semantics: apply whiteouts from this layer before extracting its entries */
+    ctx.dest_dir = dest_dir;
+    ctx.whiteouts_only = 1;
+    rc = tar_iterate(data, len, extract_cb, &ctx);
+    if (rc != TAR_OK) {
+        return rc;
+    }
+    ctx.whiteouts_only = 0;
+    return tar_iterate(data, len, extract_cb, &ctx);
 }
 
 int tar_extract_gzip(const void *gz_data, unsigned long gz_len, const char *dest_dir)

@@ -1,6 +1,6 @@
 #include "syscall.h"
 
-#define UTILITY_SYSCALL_IMPL
+#define LIB_SYSCALL_IMPL
 #if defined(__x86_64__)
 #include "syscall_amd64.h"
 #elif defined(__aarch64__)
@@ -10,7 +10,7 @@
 #else
 #error "Unsupported architecture for lib/syscall/syscall.c"
 #endif
-#undef UTILITY_SYSCALL_IMPL
+#undef LIB_SYSCALL_IMPL
 
 long sys_read(long fd, void *buf, unsigned long len)
 {
@@ -52,6 +52,16 @@ long sys_linkat(long olddirfd, const char *oldpath, long newdirfd, const char *n
 long sys_symlinkat(const char *target, long newdirfd, const char *linkpath)
 {
     return syscall3(SYS_symlinkat, (long)target, newdirfd, (long)linkpath);
+}
+
+long sys_readlinkat(long dirfd, const char *path, char *buf, unsigned long bufsiz)
+{
+    return syscall4(SYS_readlinkat, dirfd, (long)path, (long)buf, (long)bufsiz);
+}
+
+long sys_getdents64(long fd, void *dirp, unsigned long count)
+{
+    return syscall3(SYS_getdents64, fd, (long)dirp, (long)count);
 }
 
 long sys_fchmodat(long dirfd, const char *path, long mode)
@@ -135,6 +145,17 @@ long sys_chdir(const char *path)
 long sys_chroot(const char *path)
 {
     return syscall1(SYS_chroot, (long)path);
+}
+
+long sys_pivot_root(const char *new_root, const char *put_old)
+{
+    return syscall2(SYS_pivot_root, (long)new_root, (long)put_old);
+}
+
+long sys_prctl(long option, unsigned long arg2, unsigned long arg3,
+               unsigned long arg4, unsigned long arg5)
+{
+    return syscall5(SYS_prctl, option, (long)arg2, (long)arg3, (long)arg4, (long)arg5);
 }
 
 long sys_mount(const char *src, const char *target, const char *fstype,

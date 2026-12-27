@@ -1,12 +1,12 @@
-#ifndef UTILITY_SYSCALL_AMD64_H
-#define UTILITY_SYSCALL_AMD64_H
+#ifndef LIB_SYSCALL_AMD64_H
+#define LIB_SYSCALL_AMD64_H
 
-#ifndef UTILITY_SYSCALL_IMPL
+#ifndef LIB_SYSCALL_IMPL
 #error "syscall_amd64.h may only be included from syscall.c"
 #endif
 
 #if !defined(__linux__) || !defined(__x86_64__)
-#error "utility/syscall/syscall_amd64.h targets Linux x86_64."
+#error "lib/syscall/syscall_amd64.h targets Linux x86_64."
 #endif
 
 /* Linux x86_64 syscall numbers */
@@ -28,20 +28,24 @@
 #define SYS_chdir      80
 #define SYS_getuid     102
 #define SYS_getgid     104
-#define SYS_chroot     161
-#define SYS_mount      165
-#define SYS_umount2    166
+#define SYS_chroot      161
+#define SYS_pivot_root  155
+#define SYS_prctl       157
+#define SYS_mount       165
+#define SYS_umount2     166
 #define SYS_sethostname 170
-#define SYS_exit_group 231
-#define SYS_openat     257
-#define SYS_mkdirat    258
-#define SYS_unlinkat   263
-#define SYS_linkat     265
-#define SYS_symlinkat  266
-#define SYS_fchmodat   268
-#define SYS_faccessat  269
-#define SYS_unshare    272
-#define SYS_dup3       292
+#define SYS_getdents64  217
+#define SYS_exit_group  231
+#define SYS_openat      257
+#define SYS_mkdirat     258
+#define SYS_unlinkat    263
+#define SYS_linkat      265
+#define SYS_symlinkat   266
+#define SYS_readlinkat  267
+#define SYS_fchmodat    268
+#define SYS_faccessat   269
+#define SYS_unshare     272
+#define SYS_dup3        292
 
 long syscall0(long num)
 {
@@ -134,4 +138,4 @@ long syscall6(long num, long a1, long a2, long a3,
     return ret;
 }
 
-#endif /* UTILITY_SYSCALL_AMD64_H */
+#endif /* LIB_SYSCALL_AMD64_H */

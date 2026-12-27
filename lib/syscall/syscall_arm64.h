@@ -1,12 +1,12 @@
-#ifndef UTILITY_SYSCALL_ARM64_H
-#define UTILITY_SYSCALL_ARM64_H
+#ifndef LIB_SYSCALL_ARM64_H
+#define LIB_SYSCALL_ARM64_H
 
-#ifndef UTILITY_SYSCALL_IMPL
+#ifndef LIB_SYSCALL_IMPL
 #error "syscall_arm64.h may only be included from syscall.c"
 #endif
 
 #if !defined(__linux__) || !defined(__aarch64__)
-#error "utility/syscall/syscall_arm64.h targets Linux arm64 (aarch64)."
+#error "lib/syscall/syscall_arm64.h targets Linux arm64 (aarch64)."
 #endif
 
 /* Linux arm64 (asm-generic) syscall numbers */
@@ -17,20 +17,24 @@
 #define SYS_symlinkat  36
 #define SYS_linkat     37
 #define SYS_umount2    39
-#define SYS_mount      40
-#define SYS_faccessat  48
-#define SYS_chdir      49
-#define SYS_chroot     51
-#define SYS_fchmodat   53
-#define SYS_openat     56
-#define SYS_close      57
-#define SYS_lseek      62
-#define SYS_read       63
-#define SYS_write      64
-#define SYS_exit       93
-#define SYS_exit_group 94
-#define SYS_unshare    97
+#define SYS_mount       40
+#define SYS_pivot_root  41
+#define SYS_faccessat   48
+#define SYS_chdir       49
+#define SYS_chroot      51
+#define SYS_fchmodat    53
+#define SYS_openat      56
+#define SYS_close       57
+#define SYS_getdents64  61
+#define SYS_lseek       62
+#define SYS_read        63
+#define SYS_write       64
+#define SYS_readlinkat  78
+#define SYS_exit        93
+#define SYS_exit_group  94
+#define SYS_unshare     97
 #define SYS_sethostname 161
+#define SYS_prctl       167
 #define SYS_getpid     172
 #define SYS_getuid     174
 #define SYS_getgid     176
@@ -148,4 +152,4 @@ long syscall6(long num, long a1, long a2, long a3,
     return x0;
 }
 
-#endif /* UTILITY_SYSCALL_ARM64_H */
+#endif /* LIB_SYSCALL_ARM64_H */

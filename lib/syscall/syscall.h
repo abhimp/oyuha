@@ -1,5 +1,5 @@
-#ifndef UTILITY_SYSCALL_H
-#define UTILITY_SYSCALL_H
+#ifndef LIB_SYSCALL_H
+#define LIB_SYSCALL_H
 
 /* Standard file descriptors */
 #define STDIN_FD  0
@@ -28,11 +28,20 @@
 #define CLONE_NEWNET    0x40000000
 #define SIGCHLD       17
 
-/* Mount flags for sys_mount */
-#define MS_BIND       4096
-#define MS_REC        16384
+/* Mount flags for sys_mount / sys_umount2 */
+#define MS_RDONLY     1UL
+#define MS_REMOUNT    32UL
+#define MS_BIND       4096UL
+#define MS_REC        16384UL
 #define MS_PRIVATE    (1UL << 18)
 #define MS_SLAVE      (1UL << 19)
+#define MNT_DETACH    2
+
+/* prctl option */
+#define PR_SET_NO_NEW_PRIVS 38
+
+/* Directory entry type for getdents64 */
+#define DT_DIR        4
 
 /* Socket / interface flags for loopback bring-up */
 #define AF_INET       2
@@ -61,6 +70,8 @@ long sys_mkdirat(long dirfd, const char *path, long mode);
 long sys_unlinkat(long dirfd, const char *path, long flags);
 long sys_linkat(long olddirfd, const char *oldpath, long newdirfd, const char *newpath, long flags);
 long sys_symlinkat(const char *target, long newdirfd, const char *linkpath);
+long sys_readlinkat(long dirfd, const char *path, char *buf, unsigned long bufsiz);
+long sys_getdents64(long fd, void *dirp, unsigned long count);
 long sys_fchmodat(long dirfd, const char *path, long mode);
 long sys_faccessat(long dirfd, const char *path, long mode, long flags);
 long sys_dup3(long oldfd, long newfd, long flags);
@@ -76,6 +87,9 @@ long sys_execve(const char *path, char *const argv[], char *const envp[]);
 long sys_wait4(long pid, int *status, long options, void *rusage);
 long sys_chdir(const char *path);
 long sys_chroot(const char *path);
+long sys_pivot_root(const char *new_root, const char *put_old);
+long sys_prctl(long option, unsigned long arg2, unsigned long arg3,
+               unsigned long arg4, unsigned long arg5);
 long sys_mount(const char *src, const char *target, const char *fstype,
                unsigned long flags, const void *data);
 long sys_umount2(const char *target, long flags);
@@ -86,4 +100,4 @@ long sys_ioctl(long fd, unsigned long request, void *arg);
 __attribute__((noreturn)) void sys_exit(long code);
 __attribute__((noreturn)) void sys_exit_group(long code);
 
-#endif /* UTILITY_SYSCALL_H */
+#endif /* LIB_SYSCALL_H */

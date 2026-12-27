@@ -1,8 +1,8 @@
-#ifndef UTILITY_VDSO_H
-#define UTILITY_VDSO_H
+#ifndef LIB_VDSO_H
+#define LIB_VDSO_H
 
 #if !defined(__linux__)
-#error "utility/vdso.h targets Linux."
+#error "lib/vdso.h targets Linux."
 #endif
 
 #if defined(__x86_64__)
@@ -27,7 +27,7 @@
 #define VDSO_SYM_TIME             "__vdso_time"
 #define VDSO_SYM_VSYSCALL         "__kernel_vsyscall"
 #else
-#error "Unsupported architecture for utility/vdso.h"
+#error "Unsupported architecture for lib/vdso.h"
 #endif
 
 /* Auxiliary vector types */
@@ -406,4 +406,4 @@ static inline void *vdso_sym(const struct vdso *v, const char *name)
     return (void *)0;
 }
 
-#endif /* UTILITY_VDSO_H */
+#endif /* LIB_VDSO_H */
