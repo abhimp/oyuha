@@ -358,3 +358,34 @@ EOF
 
 "${CC}" "${CFLAGS[@]}" "${LDFLAGS[@]}" -o "$T/test_pull" "$T/test_pull.c" "${ROOT_DIR}/runner/http.c" "${ROOT_DIR}/runner/unpack.c" "${LIBS[@]}"
 "$T/test_pull"
+
+# CLI tests for `oyuha images` and `oyuha ps`
+if [[ -x "${ROOT_DIR}/oyuha" ]]; then
+    mkdir -p "$T/cache/images/reg_app_v1" "$T/cache/images/partial_img" "$T/cache/containers"
+    printf 'ghcr.io/org/app:v1\n' > "$T/cache/images/reg_app_v1/ref"
+    : > "$T/cache/images/reg_app_v1/.ready"
+
+    IMG_OUT="$("${ROOT_DIR}/oyuha" images --cache "$T/cache")"
+    echo "$IMG_OUT" | grep -q 'ghcr.io/org/app:v1'
+    echo "$IMG_OUT" | grep -q 'ready'
+    echo "$IMG_OUT" | grep -q 'partial_img'
+    echo "$IMG_OUT" | grep -q 'partial'
+
+    # Register current shell PID (alive) and a bogus PID (stale -> auto-removed)
+    printf 'pid=%s\nimage=ubuntu:noble\nnet=none\nhostname=test\ncmd=/bin/sh -c sleep\n' "$$" > "$T/cache/containers/$$"
+    printf 'pid=999999\nimage=dead:1\nnet=host\nhostname=dead\ncmd=/bin/false\n' > "$T/cache/containers/999999"
+
+    PS_OUT="$("${ROOT_DIR}/oyuha" ps --cache "$T/cache")"
+    echo "$PS_OUT" | grep -q "$$"
+    echo "$PS_OUT" | grep -q 'ubuntu:noble'
+    echo "$PS_OUT" | grep -q 'running'
+    if echo "$PS_OUT" | grep -q 'dead:1'; then
+        echo "stale container was not filtered by oyuha ps" >&2
+        exit 1
+    fi
+    if [[ -e "$T/cache/containers/999999" ]]; then
+        echo "stale container file was not removed by oyuha ps" >&2
+        exit 1
+    fi
+    echo "ALL CLI STATE TESTS PASSED"
+fi

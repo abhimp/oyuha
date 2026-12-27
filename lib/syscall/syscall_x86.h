@@ -26,6 +26,7 @@
 #define SYS_umount2    52
 #define SYS_ioctl      54
 #define SYS_chroot     61
+#define SYS_kill       37
 #define SYS_sethostname 74
 #define SYS_munmap     91
 #define SYS_wait4       114

@@ -137,6 +137,11 @@ long sys_wait4(long pid, int *status, long options, void *rusage)
     return syscall4(SYS_wait4, pid, (long)status, options, (long)rusage);
 }
 
+long sys_kill(long pid, long sig)
+{
+    return syscall2(SYS_kill, pid, sig);
+}
+
 long sys_chdir(const char *path)
 {
     return syscall1(SYS_chdir, (long)path);

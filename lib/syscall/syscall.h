@@ -85,6 +85,7 @@ long sys_getgid(void);
 long sys_fork(void);
 long sys_execve(const char *path, char *const argv[], char *const envp[]);
 long sys_wait4(long pid, int *status, long options, void *rusage);
+long sys_kill(long pid, long sig);
 long sys_chdir(const char *path);
 long sys_chroot(const char *path);
 long sys_pivot_root(const char *new_root, const char *put_old);

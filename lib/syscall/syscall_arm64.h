@@ -33,6 +33,7 @@
 #define SYS_exit        93
 #define SYS_exit_group  94
 #define SYS_unshare     97
+#define SYS_kill        129
 #define SYS_sethostname 161
 #define SYS_prctl       167
 #define SYS_getpid     172

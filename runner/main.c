@@ -10,6 +10,8 @@
  * Usage:
  *   oyuha [options] <image|rootfs_dir> [cmd [args...]]
  *   oyuha has <rootfs_dir>
+ *   oyuha images [--cache DIR]
+ *   oyuha ps [--cache DIR]
  *   oyuha run [options] <rootfs_dir> [cmd [args...]]
  */
 
@@ -18,6 +20,7 @@
 #include "json/json.h"
 #include "syscall/syscall.h"
 #include "pull.h"
+#include "state.h"
 
 #define ERR_EACCES (-13)
 
@@ -440,6 +443,8 @@ static void print_usage(int fd)
         "usage:\n"
         "  oyuha [options] <image|rootfs_dir> [cmd [args...]]\n"
         "  oyuha has <rootfs_dir>\n"
+        "  oyuha images [--cache DIR]\n"
+        "  oyuha ps [--cache DIR]\n"
         "  oyuha run [options] <rootfs_dir> [cmd [args...]]\n"
         "\n"
         "options:\n"
@@ -497,14 +502,38 @@ static int switch_root(const char *rootfs)
     return sys_chroot(rootfs);
 }
 
+static char *format_image_label(const struct oyuha_image_ref *ref)
+{
+    const char *sep = starts_with(ref->ref, "sha256:") ? "@" : ":";
+    unsigned long lreg = cstr_len(ref->registry);
+    unsigned long lrepo = cstr_len(ref->repo);
+    unsigned long lsep = cstr_len(sep);
+    unsigned long lref = cstr_len(ref->ref);
+    char *out = (char *)malloc(lreg + 1 + lrepo + lsep + lref + 1);
+    unsigned long i, p = 0;
+
+    if (!out) {
+        return (char *)0;
+    }
+    for (i = 0; i < lreg; i++) out[p++] = ref->registry[i];
+    out[p++] = '/';
+    for (i = 0; i < lrepo; i++) out[p++] = ref->repo[i];
+    for (i = 0; i < lsep; i++) out[p++] = sep[i];
+    for (i = 0; i < lref; i++) out[p++] = ref->ref[i];
+    out[p] = '\0';
+    return out;
+}
+
 static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
-                      const char *config_path, int cmd_argc, char **cmd_in)
+                      const char *config_path, const char *cache_dir,
+                      const char *image_label, int cmd_argc, char **cmd_in)
 {
     char **envp = (char **)0;
     unsigned long env_len = 0, env_cap = 0;
     char **cmd_argv = (char **)0;
     unsigned long cmd_len = 0, cmd_cap = 0;
     char *workdir = (char *)0;
+    char *state_path = (char *)0;
     struct json_value *cfg_doc = (struct json_value *)0;
     unsigned long host_uid, host_gid;
     long ns_flags;
@@ -669,9 +698,16 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
         sys_exit(child_rc);
     }
 
+    state_path = state_register_container(cache_dir, pid,
+                                          image_label ? image_label : rootfs,
+                                          net_mode == NET_NONE ? "none" : "host",
+                                          hostname, cmd_len, cmd_argv);
+
     while (sys_wait4(pid, &status, 0, (void *)0) < 0) {
         /* retry if interrupted */
     }
+    state_remove_container(state_path);
+    state_path = (char *)0;
     if ((status & 0x7F) == 0) {
         rc = (status >> 8) & 0xFF;
     } else {
@@ -679,6 +715,7 @@ static int run_rootfs(const char *rootfs, int net_mode, const char *hostname,
     }
 
 out:
+    state_remove_container(state_path);
     free_str_list(envp, env_len);
     free_str_list(cmd_argv, cmd_len);
     free(workdir);
@@ -714,6 +751,36 @@ int main(void)
             return 1;
         }
         return path_exists(argv[2]) ? 0 : 1;
+    }
+
+    if (streq(argv[1], "images") || streq(argv[1], "ps")) {
+        int is_images = streq(argv[1], "images");
+        const char *carg = (const char *)0;
+        char *cdir;
+        int rc;
+        int j = 2;
+
+        while (j < argc) {
+            if (streq(argv[j], "--cache") && j + 1 < argc) {
+                carg = argv[j + 1];
+                j += 2;
+            } else if (streq(argv[j], "-h") || streq(argv[j], "--help")) {
+                print_usage(STDOUT_FD);
+                return 0;
+            } else {
+                eprint("oyuha: unknown option: ");
+                eprint(argv[j]);
+                eprint("\n");
+                return 1;
+            }
+        }
+        cdir = carg ? str_dup(carg) : default_cache_dir();
+        if (!cdir) {
+            return 1;
+        }
+        rc = is_images ? state_list_images(cdir) : state_list_containers(cdir);
+        free(cdir);
+        return (rc == 0) ? 0 : 1;
     }
 
     if (streq(argv[1], "run")) {
@@ -777,7 +844,10 @@ int main(void)
     /* Direct local rootfs path (or explicit `oyuha run`) */
     if (force_run || path_exists(target)) {
         const char *hn = hostname ? hostname : "oyuha";
-        return run_rootfs(target, net_mode, hn, config_path, argc - i, argv + i);
+        char *cdir = cache_arg ? str_dup(cache_arg) : default_cache_dir();
+        int rc = run_rootfs(target, net_mode, hn, config_path, cdir, target, argc - i, argv + i);
+        free(cdir);
+        return rc;
     }
 
     /* Remote image reference: check cache, pull on miss with curl/wget, then run */
@@ -789,6 +859,7 @@ int main(void)
         char *rootfs_dir;
         char *ready_path;
         char *cfg_path;
+        char *img_label;
         int rc;
 
         if (!cache_dir) {
@@ -807,8 +878,9 @@ int main(void)
         rootfs_dir = img_dir ? join_path(img_dir, "rootfs") : (char *)0;
         ready_path = img_dir ? join_path(img_dir, ".ready") : (char *)0;
         cfg_path = img_dir ? join_path(img_dir, "config.json") : (char *)0;
-        if (!images_dir || !img_dir || !rootfs_dir || !ready_path || !cfg_path) {
-            free(cfg_path); free(ready_path); free(rootfs_dir);
+        img_label = format_image_label(&ref);
+        if (!images_dir || !img_dir || !rootfs_dir || !ready_path || !cfg_path || !img_label) {
+            free(img_label); free(cfg_path); free(ready_path); free(rootfs_dir);
             free(img_dir); free(images_dir); free(cache_dir);
             image_ref_free(&ref);
             return 1;
@@ -816,18 +888,21 @@ int main(void)
 
         if (force_pull || !path_exists(ready_path)) {
             if (pull_image(&ref, cache_dir, img_dir) != 0) {
-                free(cfg_path); free(ready_path); free(rootfs_dir);
+                free(img_label); free(cfg_path); free(ready_path); free(rootfs_dir);
                 free(img_dir); free(images_dir); free(cache_dir);
                 image_ref_free(&ref);
                 return 1;
             }
+            (void)state_write_image_ref(img_dir, img_label);
         }
 
         rc = run_rootfs(rootfs_dir, net_mode,
                         hostname ? hostname : ref.hostname,
                         config_path ? config_path : cfg_path,
+                        cache_dir, img_label,
                         argc - i, argv + i);
 
+        free(img_label);
         free(cfg_path);
         free(ready_path);
         free(rootfs_dir);

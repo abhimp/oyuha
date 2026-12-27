@@ -29,7 +29,7 @@ lib/
   alloc.c      # mmap/munmap allocator
   net.{c,h}    # Linux UAPI ifreq / net_if_* helpers
   vdso.h       # ELF64/ELF32 vDSO symbol resolver
-runner/        # Standalone oyuha binary (main.c + http/pull/unpack.{c,h})
+runner/        # Standalone oyuha binary (main.c + http/pull/unpack/state.{c,h})
 example/       # Minimal zero-libc hello + vDSO clock_gettime example
 tests/         # Freestanding unit test suite (run_tests.sh)
 ```
@@ -55,6 +55,8 @@ Optional overrides: `CC`, `AR`, `CFLAGS`, `LDFLAGS`, `ROOT_DIR`, `BUILD_DIR`, `R
 ./oyuha ubuntu:noble bash              # instant offline cache hit
 ./oyuha ghcr.io/org/app:v1 /bin/sh     # non-Docker OCI registry
 ./oyuha localhost:5000/app:dev /bin/sh # local registry (defaults to http://)
+./oyuha images                         # list cached images
+./oyuha ps                             # list running containers
 ./oyuha --net=none ubuntu:noble bash   # isolated netns (loopback only)
 ./oyuha --pull ubuntu:noble bash       # force re-pull from registry
 ./oyuha ./my_rootfs /bin/sh            # run a local rootfs directory
