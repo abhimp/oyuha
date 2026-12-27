@@ -409,4 +409,37 @@ if [[ -x "${ROOT_DIR}/oyuha" ]]; then
     VOL_ERR="$("${ROOT_DIR}/oyuha" --volume="$T/does_not_exist:/data:ro" "$T/empty_rootfs" /bin/true 2>&1 || true)"
     echo "$VOL_ERR" | grep -q "volume source not found"
     echo "ALL CLI VOLUME TESTS PASSED"
+
+    # Local tarball extraction + SHA-256 cache-key test (using example/rootfs_amd64.tgz if present)
+    if [[ -f "${ROOT_DIR}/example/rootfs_amd64.tgz" ]]; then
+        TAR_SHA="$(sha256sum "${ROOT_DIR}/example/rootfs_amd64.tgz" | awk '{print $1}')"
+        # unshare is blocked in restricted sandboxes, so allow non-zero exit from run_rootfs
+        "${ROOT_DIR}/oyuha" --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
+        if [[ ! -f "$T/tcache/images/tar_${TAR_SHA}/.ready" ]]; then
+            echo "local tarball was not extracted under tar_<sha256> cache dir" >&2
+            exit 1
+        fi
+        if [[ ! -x "$T/tcache/images/tar_${TAR_SHA}/rootfs/bin/busybox" ]]; then
+            echo "busybox missing after extracting example/rootfs_amd64.tgz" >&2
+            exit 1
+        fi
+        # Confirm `oyuha images` lists the extracted tarball as ready
+        TIMG_OUT="$("${ROOT_DIR}/oyuha" images --cache "$T/tcache")"
+        echo "$TIMG_OUT" | grep -q 'rootfs_amd64.tgz'
+        echo "$TIMG_OUT" | grep -q 'ready'
+        # Confirm second run skips extraction when .ready exists for matching SHA-256
+        rm -f "$T/tcache/images/tar_${TAR_SHA}/rootfs/etc/passwd"
+        "${ROOT_DIR}/oyuha" --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
+        if [[ -e "$T/tcache/images/tar_${TAR_SHA}/rootfs/etc/passwd" ]]; then
+            echo "cached tarball was unexpectedly re-extracted" >&2
+            exit 1
+        fi
+        # Confirm --pull forces re-extraction even when .ready exists
+        "${ROOT_DIR}/oyuha" --pull --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
+        if [[ ! -f "$T/tcache/images/tar_${TAR_SHA}/rootfs/etc/passwd" ]]; then
+            echo "--pull did not re-extract cached tarball" >&2
+            exit 1
+        fi
+        echo "ALL LOCAL TARBALL TESTS PASSED"
+    fi
 fi

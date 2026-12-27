@@ -8,7 +8,7 @@
  * Calls `curl` or `wget` via exec_cmd() only on a cache miss (or --pull).
  *
  * Usage:
- *   oyuha [options] <image|rootfs_dir> [cmd [args...]]
+ *   oyuha [options] <image|rootfs_dir|rootfs.tgz> [cmd [args...]]
  *   oyuha has <rootfs_dir>
  *   oyuha images [--cache DIR]
  *   oyuha ps [--cache DIR]
@@ -18,8 +18,10 @@
 #include "std.h"
 #include "net.h"
 #include "json/json.h"
+#include "sha/sha256.h"
 #include "syscall/syscall.h"
 #include "pull.h"
+#include "unpack.h"
 #include "state.h"
 
 #define ERR_EACCES (-13)
@@ -444,11 +446,71 @@ static int path_exists(const char *path)
     return sys_faccessat(AT_FDCWD, path, F_OK, 0) == 0;
 }
 
+static int is_dir_path(const char *path)
+{
+    long fd = open(path, O_RDONLY | O_DIRECTORY, 0);
+    if (fd >= 0) {
+        (void)close(fd);
+        return 1;
+    }
+    return 0;
+}
+
+static int ends_with(const char *s, const char *suffix)
+{
+    unsigned long slen = cstr_len(s);
+    unsigned long xlen = cstr_len(suffix);
+    unsigned long i;
+    if (xlen > slen) {
+        return 0;
+    }
+    for (i = 0; i < xlen; i++) {
+        if (s[slen - xlen + i] != suffix[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int is_local_tarball(const char *path)
+{
+    if (!path_exists(path) || is_dir_path(path)) {
+        return 0;
+    }
+    return ends_with(path, ".tar.gz") ||
+           ends_with(path, ".tgz") ||
+           ends_with(path, ".tar");
+}
+
+static int sha256_file_hex(const char *path, char out_hex[SHA256_HEX_SIZE])
+{
+    unsigned char buf[8192];
+    struct sha256_ctx ctx;
+    unsigned char digest[SHA256_DIGEST_SIZE];
+    long fd = open(path, O_RDONLY, 0);
+    long n;
+
+    if (fd < 0) {
+        return -1;
+    }
+    sha256_init(&ctx);
+    while ((n = read(fd, buf, sizeof(buf))) > 0) {
+        sha256_update(&ctx, buf, (unsigned long)n);
+    }
+    (void)close(fd);
+    if (n < 0) {
+        return -1;
+    }
+    sha256_final(&ctx, digest);
+    sha256_hex(digest, out_hex);
+    return 0;
+}
+
 static void print_usage(int fd)
 {
     const char *msg =
         "usage:\n"
-        "  oyuha [options] <image|rootfs_dir> [cmd [args...]]\n"
+        "  oyuha [options] <image|rootfs_dir|rootfs.tgz> [cmd [args...]]\n"
         "  oyuha has <rootfs_dir>\n"
         "  oyuha images [--cache DIR]\n"
         "  oyuha ps [--cache DIR]\n"
@@ -1159,6 +1221,69 @@ int main(void)
     }
 
     target = argv[i++];
+
+    /* Local rootfs tarball (.tar, .tar.gz, .tgz): extract once keyed by SHA-256 */
+    if (!force_run && is_local_tarball(target)) {
+        const char *hn = hostname ? hostname : "oyuha";
+        char hex[SHA256_HEX_SIZE];
+        char *cache_dir = cache_arg ? str_dup(cache_arg) : default_cache_dir();
+        char *key;
+        char *images_dir;
+        char *img_dir;
+        char *rootfs_dir;
+        char *ready_path;
+        int rc = 1;
+
+        if (!cache_dir) {
+            free_volumes(vols, vol_len);
+            return 1;
+        }
+        if (sha256_file_hex(target, hex) != 0) {
+            eprint("oyuha: failed to hash tarball: ");
+            eprint(target);
+            eprint("\n");
+            free(cache_dir);
+            free_volumes(vols, vol_len);
+            return 1;
+        }
+
+        key = (char *)malloc(4 + cstr_len(hex) + 1);
+        if (key) {
+            unsigned long k;
+            key[0] = 't'; key[1] = 'a'; key[2] = 'r'; key[3] = '_';
+            for (k = 0; hex[k] != '\0'; k++) key[4 + k] = hex[k];
+            key[4 + k] = '\0';
+        }
+        images_dir = join_path(cache_dir, "images");
+        img_dir = (images_dir && key) ? join_path(images_dir, key) : (char *)0;
+        rootfs_dir = img_dir ? join_path(img_dir, "rootfs") : (char *)0;
+        ready_path = img_dir ? join_path(img_dir, ".ready") : (char *)0;
+
+        if (images_dir && img_dir && rootfs_dir && ready_path) {
+            if (force_pull || !path_exists(ready_path)) {
+                const char *layers[1] = { target };
+                if (unpack_image_layers((const char *)0, layers, 1, img_dir) != 0) {
+                    eprint("oyuha: failed to extract tarball: ");
+                    eprint(target);
+                    eprint("\n");
+                    goto tar_out;
+                }
+                (void)state_write_image_ref(img_dir, target);
+            }
+            rc = run_rootfs(rootfs_dir, net_mode, hn, config_path, cache_dir, target,
+                            vols, vol_len, argc - i, argv + i);
+        }
+
+tar_out:
+        free(ready_path);
+        free(rootfs_dir);
+        free(img_dir);
+        free(images_dir);
+        free(key);
+        free(cache_dir);
+        free_volumes(vols, vol_len);
+        return rc;
+    }
 
     /* Direct local rootfs path (or explicit `oyuha run`) */
     if (force_run || path_exists(target)) {

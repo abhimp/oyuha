@@ -10,7 +10,7 @@ A minimal, rootless Linux container runner and image puller written entirely in 
 - **Modular pure C image puller (`runner/{http,pull,unpack}.{c,h}`):**
   - `http.{c,h}` — `curl`/`wget` transport via `exec_cmd()` and HTTP/1.x + HTTP/2 header parsing.
   - `pull.{c,h}` — OCI Distribution v2 client (`https://` default, `http://` explicit or for `localhost`/`127.0.0.1`), isolated Docker Hub shorthand, unified 401 Bearer auth retry, JSON parsing (`libjson.a`), and streaming SHA-256 verification (`libsha.a`).
-  - `unpack.{c,h}` — layer/tarball extraction via `libtar.a` (reusable for plain rootfs tarballs), host DNS copy, and `.ready` marker.
+  - `unpack.{c,h}` — layer/tarball extraction via `libtar.a` (used for OCI layers and local `.tar`/`.tar.gz`/`.tgz` rootfs tarballs, cached once by SHA-256), host DNS copy, and `.ready` marker.
 - **Modular freestanding libraries:**
   - `lib/libstd.a` — raw syscalls (`amd64`/`i386`/`arm64`), vDSO parser & resolver (`DT_GNU_HASH`/`DT_HASH`), `_start` entry + `argv`/`envp`, file I/O (`open`, `create`, `read`, `write`, `seek`, `tell`, `close`), `mmap`-backed `malloc`/`calloc`/`realloc`/`free`, `net` (`struct ifreq` / `net_if_up`), `find_in_path`, `exec_cmd`, and `system`.
   - `lib/json/libjson.a` — RFC 8259 JSON parser and lookup helpers.
@@ -60,6 +60,7 @@ Optional overrides: `CC`, `AR`, `CFLAGS`, `LDFLAGS`, `ROOT_DIR`, `BUILD_DIR`, `R
 ./oyuha --net=none ubuntu:noble bash   # isolated netns (loopback only)
 ./oyuha --pull ubuntu:noble bash       # force re-pull from registry
 ./oyuha -v ./data:/data:ro ubuntu:noble ls /data  # bind-mount host dir read-only
+./oyuha example/rootfs_amd64.tgz /bin/sh # local tarball (extracted once, keyed by SHA-256)
 ./oyuha ./my_rootfs /bin/sh            # run a local rootfs directory
 ```
 
