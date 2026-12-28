@@ -49,6 +49,7 @@
 #define SYS_faccessat   269
 #define SYS_unshare     272
 #define SYS_dup3        292
+#define SYS_pipe2       293
 
 long syscall0(long num)
 {

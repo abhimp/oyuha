@@ -23,12 +23,21 @@
 #include "pull.h"
 #include "unpack.h"
 #include "state.h"
+#include "pasta.h"
 
 #define ERR_EACCES (-13)
 #define ERR_EEXIST (-17)
 
-#define NET_HOST 0
-#define NET_NONE 1
+#define NET_HOST  0
+#define NET_NONE  1
+#define NET_PASTA 2
+
+static const char *net_mode_str(int mode)
+{
+    if (mode == NET_NONE) return "none";
+    if (mode == NET_PASTA) return "pasta";
+    return "host";
+}
 
 struct volume_mount {
     char *src;
@@ -522,7 +531,7 @@ static void print_usage(int fd)
         "\n"
         "options:\n"
         "  --rm              Remove container and writable layer after exit\n"
-        "  --net=host|none   Network mode (default: host)\n"
+        "  --net=host|none|pasta  Network mode (default: host)\n"
         "  --cache DIR       Cache directory (default: ~/.cache/oyuha)\n"
         "  --pull            Force re-pulling from registry\n"
         "  --hostname NAME   Override container hostname\n"
@@ -1008,7 +1017,8 @@ static char **build_vol_specs(const struct volume_mount *vols, unsigned long vol
     return specs;
 }
 
-static int run_container(struct state_container *ct, int override_argc, char **override_argv)
+static int run_container(struct state_container *ct, const char *cache_dir,
+                         int override_argc, char **override_argv)
 {
     char **envp = (char **)0;
     unsigned long env_len = 0, env_cap = 0;
@@ -1017,8 +1027,9 @@ static int run_container(struct state_container *ct, int override_argc, char **o
     struct volume_mount *vols = (struct volume_mount *)0;
     unsigned long vol_len = 0, vol_cap = 0;
     char *workdir = (char *)0;
+    char *pasta_bin = (char *)0;
     struct json_value *cfg_doc = (struct json_value *)0;
-    int net_mode = (ct->net && streq(ct->net, "none")) ? NET_NONE : NET_HOST;
+    int net_mode = NET_HOST;
     const char *hostname = ct->hostname ? ct->hostname : "oyuha";
     const char *lower = ct->rootfs;
     const char *merged = ct->merged_dir;
@@ -1027,7 +1038,16 @@ static int run_container(struct state_container *ct, int override_argc, char **o
     long pid;
     int status = 0;
     int rc = 1;
+    int in_pasta_wrapper = 0;
     unsigned long k;
+
+    if (ct->net) {
+        if (streq(ct->net, "none")) {
+            net_mode = NET_NONE;
+        } else if (streq(ct->net, "pasta")) {
+            net_mode = NET_PASTA;
+        }
+    }
 
     if (!path_exists(lower)) {
         eprint("oyuha: rootfs not found: ");
@@ -1157,29 +1177,145 @@ static int run_container(struct state_container *ct, int override_argc, char **o
     if (host_uid != 0) {
         ns_flags |= CLONE_NEWUSER;
     }
-    if (net_mode == NET_NONE) {
+    if (net_mode == NET_NONE || net_mode == NET_PASTA) {
         ns_flags |= CLONE_NEWNET;
     }
 
-    if (sys_unshare(ns_flags) < 0) {
-        eprint("oyuha: unshare failed (rootless requires unprivileged user namespaces)\n");
-        eprint("  check: sysctl kernel.unprivileged_userns_clone\n");
-        eprint("  check: sysctl kernel.apparmor_restrict_unprivileged_userns\n");
-        goto out;
-    }
+    if (net_mode == NET_PASTA) {
+        int ready_pipe[2];
+        int go_pipe[2];
+        long setup_pid;
+        char sig = 'E';
 
-    if (host_uid != 0) {
-        (void)write_proc_file("/proc/self/setgroups", "deny\n");
-        if (write_id_map("/proc/self/uid_map", host_uid) != 0 ||
-            write_id_map("/proc/self/gid_map", host_gid) != 0) {
-            eprint("oyuha: failed to write uid_map/gid_map\n");
+        /* Resolve/cache pasta while parent is still on the host network */
+        pasta_bin = pasta_resolve(cache_dir);
+        if (!pasta_bin) {
             goto out;
+        }
+        if (sys_pipe2(ready_pipe, 0) < 0) {
+            eprint("oyuha: pipe2 failed\n");
+            goto out;
+        }
+        if (sys_pipe2(go_pipe, 0) < 0) {
+            (void)close(ready_pipe[0]);
+            (void)close(ready_pipe[1]);
+            eprint("oyuha: pipe2 failed\n");
+            goto out;
+        }
+
+        setup_pid = sys_fork();
+        if (setup_pid < 0) {
+            (void)close(ready_pipe[0]);
+            (void)close(ready_pipe[1]);
+            (void)close(go_pipe[0]);
+            (void)close(go_pipe[1]);
+            eprint("oyuha: fork failed\n");
+            goto out;
+        }
+
+        if (setup_pid > 0) {
+            /* Host parent: stays in host userns + host netns and attaches pasta */
+            int p_ok = 0;
+            (void)close(ready_pipe[1]);
+            (void)close(go_pipe[0]);
+
+            if (read(ready_pipe[0], &sig, 1) == 1 && sig == 'R') {
+                if (pasta_attach(pasta_bin, setup_pid) == 0) {
+                    p_ok = 1;
+                } else {
+                    eprint("oyuha: pasta failed to configure container network\n");
+                }
+            }
+            (void)close(ready_pipe[0]);
+
+            sig = p_ok ? 'G' : 'E';
+            (void)write(go_pipe[1], &sig, 1);
+            (void)close(go_pipe[1]);
+
+            ct->pid = setup_pid;
+            ct->running = 1;
+            ct->has_exit_code = 0;
+            (void)state_save_container(ct);
+
+            while (sys_wait4(setup_pid, &status, 0, (void *)0) < 0) {
+                /* retry if interrupted */
+            }
+            if ((status & 0x7F) == 0) {
+                rc = (status >> 8) & 0xFF;
+            } else {
+                rc = 128 + (status & 0x7F);
+            }
+
+            ct->running = 0;
+            ct->pid = 0;
+            ct->has_exit_code = 1;
+            ct->exit_code = rc;
+            (void)state_save_container(ct);
+            goto out;
+        }
+
+        /* Wrapper child: enters new user+net ns, signals host parent, waits for pasta */
+        in_pasta_wrapper = 1;
+        (void)close(ready_pipe[0]);
+        (void)close(go_pipe[1]);
+
+        if (sys_unshare(ns_flags) < 0) {
+            eprint("oyuha: unshare failed (rootless requires unprivileged user namespaces)\n");
+            eprint("  check: sysctl kernel.unprivileged_userns_clone\n");
+            eprint("  check: sysctl kernel.apparmor_restrict_unprivileged_userns\n");
+            sig = 'E';
+            (void)write(ready_pipe[1], &sig, 1);
+            (void)close(ready_pipe[1]);
+            (void)close(go_pipe[0]);
+            sys_exit(125);
+        }
+        if (host_uid != 0) {
+            (void)write_proc_file("/proc/self/setgroups", "deny\n");
+            if (write_id_map("/proc/self/uid_map", host_uid) != 0 ||
+                write_id_map("/proc/self/gid_map", host_gid) != 0) {
+                eprint("oyuha: failed to write uid_map/gid_map\n");
+                sig = 'E';
+                (void)write(ready_pipe[1], &sig, 1);
+                (void)close(ready_pipe[1]);
+                (void)close(go_pipe[0]);
+                sys_exit(125);
+            }
+        }
+
+        sig = 'R';
+        (void)write(ready_pipe[1], &sig, 1);
+        (void)close(ready_pipe[1]);
+
+        sig = 'E';
+        if (read(go_pipe[0], &sig, 1) != 1 || sig != 'G') {
+            (void)close(go_pipe[0]);
+            sys_exit(125);
+        }
+        (void)close(go_pipe[0]);
+    } else {
+        if (sys_unshare(ns_flags) < 0) {
+            eprint("oyuha: unshare failed (rootless requires unprivileged user namespaces)\n");
+            eprint("  check: sysctl kernel.unprivileged_userns_clone\n");
+            eprint("  check: sysctl kernel.apparmor_restrict_unprivileged_userns\n");
+            goto out;
+        }
+
+        if (host_uid != 0) {
+            (void)write_proc_file("/proc/self/setgroups", "deny\n");
+            if (write_id_map("/proc/self/uid_map", host_uid) != 0 ||
+                write_id_map("/proc/self/gid_map", host_gid) != 0) {
+                eprint("oyuha: failed to write uid_map/gid_map\n");
+                goto out;
+            }
         }
     }
 
     pid = sys_fork();
     if (pid < 0) {
         eprint("oyuha: fork failed\n");
+        if (in_pasta_wrapper) {
+            sys_exit(125);
+        }
         goto out;
     }
 
@@ -1189,7 +1325,7 @@ static int run_container(struct state_container *ct, int override_argc, char **o
 
         (void)sys_sethostname(hostname, cstr_len(hostname));
 
-        if (net_mode == NET_NONE) {
+        if (net_mode == NET_NONE || net_mode == NET_PASTA) {
             (void)bring_up_loopback();
         }
 
@@ -1229,6 +1365,18 @@ static int run_container(struct state_container *ct, int override_argc, char **o
         sys_exit(child_rc);
     }
 
+    if (in_pasta_wrapper) {
+        while (sys_wait4(pid, &status, 0, (void *)0) < 0) {
+            /* retry if interrupted */
+        }
+        if ((status & 0x7F) == 0) {
+            rc = (status >> 8) & 0xFF;
+        } else {
+            rc = 128 + (status & 0x7F);
+        }
+        sys_exit(rc);
+    }
+
     ct->pid = pid;
     ct->running = 1;
     ct->has_exit_code = 0;
@@ -1251,6 +1399,7 @@ static int run_container(struct state_container *ct, int override_argc, char **o
     (void)state_save_container(ct);
 
 out:
+    free(pasta_bin);
     free_volumes(vols, vol_len);
     free_str_list(envp, env_len);
     free_str_list(cmd_argv, cmd_len);
@@ -1281,7 +1430,7 @@ static int create_and_run(const char *cache_dir, const char *image_label,
     }
 
     if (state_init_container(abs_cache, image_label, abs_root, abs_cfg,
-                             net_mode == NET_NONE ? "none" : "host",
+                             net_mode_str(net_mode),
                              hostname,
                              (unsigned long)cmd_argc, cmd_argv,
                              vol_specs, vol_len, &ct) != 0) {
@@ -1306,7 +1455,7 @@ static int create_and_run(const char *cache_dir, const char *image_label,
         return 0;
     }
 
-    rc = run_container(&ct, 0, (char **)0);
+    rc = run_container(&ct, abs_cache, 0, (char **)0);
     if (auto_rm) {
         (void)state_rm_container(abs_cache, ct.id, 1);
     }
@@ -1503,15 +1652,16 @@ int main(void)
             free(cdir);
             return 1;
         }
-        free(cdir);
         if (ct.running) {
             eprint("oyuha: container already running: ");
             eprint(cid);
             eprint("\n");
+            free(cdir);
             state_free_container(&ct);
             return 1;
         }
-        rc = run_container(&ct, argc - j, argv + j);
+        rc = run_container(&ct, cdir, argc - j, argv + j);
+        free(cdir);
         state_free_container(&ct);
         return rc;
     }
@@ -1587,13 +1737,19 @@ int main(void)
         } else if (streq(a, "--net=none")) {
             net_mode = NET_NONE;
             i++;
+        } else if (streq(a, "--net=pasta")) {
+            net_mode = NET_PASTA;
+            i++;
         } else if (streq(a, "--net") && i + 1 < argc) {
             if (streq(argv[i + 1], "host")) {
                 net_mode = NET_HOST;
             } else if (streq(argv[i + 1], "none")) {
                 net_mode = NET_NONE;
+            } else if (streq(argv[i + 1], "pasta")) {
+                net_mode = NET_PASTA;
             } else {
-                eprint("oyuha: unsupported --net mode (use host or none)\n");
+                eprint("oyuha: unsupported --net mode (use host, none, or pasta)\n");
+                free_volumes(vols, vol_len);
                 return 1;
             }
             i += 2;

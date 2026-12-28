@@ -6,7 +6,7 @@ A minimal, rootless Linux container runner and image puller written entirely in 
 
 - **Zero libc / zero dynamic linking** — single static binary (`./oyuha`) targeting Linux `x86_64`, `i386`, and `arm64`.
 - **Rootless container runtime** — single-UID user namespace (`CLONE_NEWUSER`), mount/cgroup/UTS/IPC/PID isolation, per-container writable `overlayfs` (`userxattr`, Linux >= 5.11) keeping image `rootfs/` immutable and persisting `upper/` across exits, `/proc`, read-only `/sys`, minimal `/dev` bind mounts, `-v`/`--volume` bind mounts (`host:container[:ro|rw]`), `pivot_root` (with `chroot` fallback), `PR_SET_NO_NEW_PRIVS`, `chdir`, and direct `execve`.
-- **Network modes** — `--net=host` (default, shares host network) and `--net=none` (isolated network namespace with loopback brought up).
+- **Network modes** — `--net=host` (default, shares host network), `--net=none` (isolated network namespace with loopback brought up), and `--net=pasta` (isolated rootless networking via `pasta`: checks `PATH`, then `<cache_dir>/bin/pasta`, then auto-downloads the pinned static `musl` binary from [`abhimp/pasta-static`](https://github.com/abhimp/pasta-static) and verifies its SHA-256).
 - **Modular pure C image puller (`runner/{http,pull,unpack}.{c,h}`):**
   - `http.{c,h}` — `curl`/`wget` transport via `exec_cmd()` and HTTP/1.x + HTTP/2 header parsing.
   - `pull.{c,h}` — OCI Distribution v2 client (`https://` default, `http://` explicit or for `localhost`/`127.0.0.1`), isolated Docker Hub shorthand, unified 401 Bearer auth retry, JSON parsing (`libjson.a`), and streaming SHA-256 verification (`libsha.a`).
@@ -29,7 +29,7 @@ lib/
   alloc.c      # mmap/munmap allocator
   net.{c,h}    # Linux UAPI ifreq / net_if_* helpers
   vdso.h       # ELF64/ELF32 vDSO symbol resolver
-runner/        # Standalone oyuha binary (main.c + http/pull/unpack/state.{c,h})
+runner/        # Standalone oyuha binary (main.c + http/pull/unpack/state/pasta.{c,h})
 example/       # Minimal zero-libc hello + vDSO clock_gettime example
 tests/         # Freestanding unit test suite (run_tests.sh)
 ```
@@ -64,6 +64,7 @@ Optional overrides: `CC`, `AR`, `CFLAGS`, `LDFLAGS`, `ROOT_DIR`, `BUILD_DIR`, `R
 ./oyuha start <id> [cmd [args...]]     # restart a stopped container (keeps upper/)
 ./oyuha stop <id>                      # stop a running container (SIGTERM, then SIGKILL)
 ./oyuha rm [-f] <id> [id...]           # remove stopped container(s) and upper/ (-f stops first)
+./oyuha --net=pasta ubuntu:noble bash  # isolated rootless netns via pasta (auto-cached)
 ./oyuha --net=none ubuntu:noble bash   # isolated netns (loopback only)
 ./oyuha --pull ubuntu:noble bash       # force re-pull from registry
 ./oyuha -v ./data:/data:ro ubuntu:noble ls /data  # bind-mount host dir read-only

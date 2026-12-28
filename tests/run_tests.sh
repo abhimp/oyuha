@@ -7,6 +7,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INC_DIR="${INC_DIR:-${ROOT_DIR}/release/include}"
 LIB_DIR="${LIB_DIR:-${ROOT_DIR}/release/lib}"
+OUT_DIR="${OUT_DIR:-${ROOT_DIR}}"
 CC="${CC:-gcc}"
 
 CFLAGS=(-Wall -Wextra -Werror -O2 -ffreestanding -fno-builtin -fno-stack-protector
@@ -359,13 +360,72 @@ EOF
 "${CC}" "${CFLAGS[@]}" "${LDFLAGS[@]}" -o "$T/test_pull" "$T/test_pull.c" "${ROOT_DIR}/runner/http.c" "${ROOT_DIR}/runner/unpack.c" "${LIBS[@]}"
 "$T/test_pull"
 
+# Test pasta_resolve precedence (PATH -> <cache_dir>/bin/pasta -> download) & pinned arch metadata
+cat > "$T/test_pasta.c" <<EOF
+#include "runner/pasta.h"
+#include "std.h"
+
+static int streq(const char *a, const char *b)
+{
+    while (*a && *b && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+int main(void)
+{
+    char *p;
+    if (cstr_len(pasta_asset_sha256()) != 64) return 1;
+#if defined(__x86_64__)
+    if (!streq(pasta_asset_name(), "pasta-linux-amd64")) return 2;
+#elif defined(__aarch64__)
+    if (!streq(pasta_asset_name(), "pasta-linux-arm64")) return 2;
+#elif defined(__i386__)
+    if (!streq(pasta_asset_name(), "pasta-linux-386")) return 2;
+#endif
+    /* Cache hit when <cache_dir>/bin/pasta is executable */
+    p = pasta_resolve("$T/pcache");
+    if (!p || !streq(p, "$T/pcache/bin/pasta")) return 3;
+    free(p);
+    print_str("ALL PASTA RESOLVE TESTS PASSED\n");
+    return 0;
+}
+EOF
+mkdir -p "$T/pcache/bin"
+printf '#!/bin/sh\nexit 0\n' > "$T/pcache/bin/pasta"
+chmod +x "$T/pcache/bin/pasta"
+"${CC}" "${CFLAGS[@]}" "${LDFLAGS[@]}" -o "$T/test_pasta" "$T/test_pasta.c" "${ROOT_DIR}/runner/pasta.c" "${ROOT_DIR}/runner/http.c" "${LIBS[@]}"
+"$T/test_pasta"
+
+# Verify PATH takes precedence over cached <cache_dir>/bin/pasta
+mkdir -p "$T/fakebin"
+printf '#!/bin/sh\nexit 0\n' > "$T/fakebin/pasta"
+chmod +x "$T/fakebin/pasta"
+cat > "$T/test_pasta_path.c" <<EOF
+#include "runner/pasta.h"
+#include "std.h"
+static int streq(const char *a, const char *b)
+{
+    while (*a && *b && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+int main(void)
+{
+    char *p = pasta_resolve("$T/pcache");
+    if (!p || !streq(p, "$T/fakebin/pasta")) return 4;
+    free(p);
+    return 0;
+}
+EOF
+"${CC}" "${CFLAGS[@]}" "${LDFLAGS[@]}" -o "$T/test_pasta_path" "$T/test_pasta_path.c" "${ROOT_DIR}/runner/pasta.c" "${ROOT_DIR}/runner/http.c" "${LIBS[@]}"
+PATH="$T/fakebin:$PATH" "$T/test_pasta_path"
+
 # CLI tests for `oyuha images` and `oyuha ps`
-if [[ -x "${ROOT_DIR}/oyuha" ]]; then
+if [[ -x "${OUT_DIR}/oyuha" ]]; then
     mkdir -p "$T/cache/images/reg_app_v1" "$T/cache/images/partial_img" "$T/cache/containers"
     printf 'ghcr.io/org/app:v1\n' > "$T/cache/images/reg_app_v1/ref"
     : > "$T/cache/images/reg_app_v1/.ready"
 
-    IMG_OUT="$("${ROOT_DIR}/oyuha" images --cache "$T/cache")"
+    IMG_OUT="$("${OUT_DIR}/oyuha" images --cache "$T/cache")"
     echo "$IMG_OUT" | grep -q 'ghcr.io/org/app:v1'
     echo "$IMG_OUT" | grep -q 'ready'
     echo "$IMG_OUT" | grep -q 'partial_img'
@@ -379,7 +439,7 @@ if [[ -x "${ROOT_DIR}/oyuha" ]]; then
     printf 'id=stop0001\npid=0\nstatus=stopped\nexit_code=7\nimage=alpine:3\nrootfs=/tmp/r3\nnet=host\nhostname=alp\narg=/bin/sh\n' > "$T/cache/containers/stop0001/state"
 
     # Default `ps` shows only running
-    PS_OUT="$("${ROOT_DIR}/oyuha" ps --cache "$T/cache")"
+    PS_OUT="$("${OUT_DIR}/oyuha" ps --cache "$T/cache")"
     echo "$PS_OUT" | grep -q 'live0001'
     echo "$PS_OUT" | grep -q 'ubuntu:noble'
     echo "$PS_OUT" | grep -q 'running'
@@ -395,16 +455,16 @@ if [[ -x "${ROOT_DIR}/oyuha" ]]; then
     grep -q 'status=stopped' "$T/cache/containers/dead0001/state"
 
     # `ps -a` shows all containers including stopped and exited(7)
-    PSA_OUT="$("${ROOT_DIR}/oyuha" ps -a --cache "$T/cache")"
+    PSA_OUT="$("${OUT_DIR}/oyuha" ps -a --cache "$T/cache")"
     echo "$PSA_OUT" | grep -q 'live0001'
     echo "$PSA_OUT" | grep -q 'dead0001'
     echo "$PSA_OUT" | grep -q 'stop0001'
     echo "$PSA_OUT" | grep -q 'exited(7)'
 
     # `ps -q` shows only running ID; `ps -aq` shows all IDs without header
-    PSQ_OUT="$("${ROOT_DIR}/oyuha" ps -q --cache "$T/cache")"
+    PSQ_OUT="$("${OUT_DIR}/oyuha" ps -q --cache "$T/cache")"
     [[ "$PSQ_OUT" == "live0001" ]]
-    PSAQ_OUT="$("${ROOT_DIR}/oyuha" ps -aq --cache "$T/cache")"
+    PSAQ_OUT="$("${OUT_DIR}/oyuha" ps -aq --cache "$T/cache")"
     echo "$PSAQ_OUT" | grep -q 'live0001'
     echo "$PSAQ_OUT" | grep -q 'dead0001'
     echo "$PSAQ_OUT" | grep -q 'stop0001'
@@ -414,65 +474,65 @@ if [[ -x "${ROOT_DIR}/oyuha" ]]; then
     fi
 
     # `stop` on already-stopped container is idempotent; missing IDs fail cleanly
-    "${ROOT_DIR}/oyuha" stop --cache "$T/cache" stop0001
-    if "${ROOT_DIR}/oyuha" stop --cache "$T/cache" no_such_id 2>/dev/null; then
+    "${OUT_DIR}/oyuha" stop --cache "$T/cache" stop0001
+    if "${OUT_DIR}/oyuha" stop --cache "$T/cache" no_such_id 2>/dev/null; then
         echo "expected failure stopping missing container" >&2; exit 1
     fi
-    if "${ROOT_DIR}/oyuha" start --cache "$T/cache" no_such_id 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" start --cache "$T/cache" no_such_id 2>/dev/null; then
         echo "expected failure starting missing container" >&2; exit 1
     fi
-    if "${ROOT_DIR}/oyuha" start --cache "$T/cache" live0001 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" start --cache "$T/cache" live0001 2>/dev/null; then
         echo "expected failure starting already-running container" >&2; exit 1
     fi
-    if "${ROOT_DIR}/oyuha" stop --cache "$T/cache" ../escape 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" stop --cache "$T/cache" ../escape 2>/dev/null; then
         echo "expected failure for invalid container id" >&2; exit 1
     fi
 
     # `rm` refuses running container without -f, rejects traversal, deletes stopped container + upper/
-    if "${ROOT_DIR}/oyuha" rm --cache "$T/cache" live0001 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" rm --cache "$T/cache" live0001 2>/dev/null; then
         echo "expected rm to refuse running container without -f" >&2; exit 1
     fi
-    if "${ROOT_DIR}/oyuha" rm --cache "$T/cache" ../escape 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" rm --cache "$T/cache" ../escape 2>/dev/null; then
         echo "expected rm to reject invalid container id" >&2; exit 1
     fi
-    "${ROOT_DIR}/oyuha" rm --cache "$T/cache" stop0001 dead0001
+    "${OUT_DIR}/oyuha" rm --cache "$T/cache" stop0001 dead0001
     if [[ -e "$T/cache/containers/stop0001" || -e "$T/cache/containers/dead0001" ]]; then
         echo "rm did not delete stopped container directories" >&2; exit 1
     fi
 
     # `create` initializes a stopped container and prints its ID; `run --rm` cleans up
     mkdir -p "$T/empty_rootfs"
-    CREATED_ID="$("${ROOT_DIR}/oyuha" create --cache "$T/cache" "$T/empty_rootfs" /bin/sh)"
+    CREATED_ID="$("${OUT_DIR}/oyuha" create --cache "$T/cache" "$T/empty_rootfs" /bin/sh)"
     [[ -d "$T/cache/containers/${CREATED_ID}/upper" ]]
     grep -q 'status=stopped' "$T/cache/containers/${CREATED_ID}/state"
-    "${ROOT_DIR}/oyuha" ps -aq --cache "$T/cache" | grep -q "^${CREATED_ID}$"
-    "${ROOT_DIR}/oyuha" rm --cache "$T/cache" "$CREATED_ID"
+    "${OUT_DIR}/oyuha" ps -aq --cache "$T/cache" | grep -q "^${CREATED_ID}$"
+    "${OUT_DIR}/oyuha" rm --cache "$T/cache" "$CREATED_ID"
     [[ ! -e "$T/cache/containers/${CREATED_ID}" ]]
 
     # `run --rm` removes container directory even after exit/failure
-    "${ROOT_DIR}/oyuha" run --rm --cache "$T/rmcache" "$T/empty_rootfs" /bin/true >/dev/null 2>&1 || true
-    RM_LEFT="$("${ROOT_DIR}/oyuha" ps -aq --cache "$T/rmcache")"
+    "${OUT_DIR}/oyuha" run --rm --cache "$T/rmcache" "$T/empty_rootfs" /bin/true >/dev/null 2>&1 || true
+    RM_LEFT="$("${OUT_DIR}/oyuha" ps -aq --cache "$T/rmcache")"
     [[ -z "$RM_LEFT" ]]
     echo "ALL CLI STATE TESTS PASSED"
 
     # CLI validation tests for -v / --volume
     mkdir -p "$T/empty_rootfs" "$T/vol_src"
-    if "${ROOT_DIR}/oyuha" -v "no_colon" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" -v "no_colon" "$T/empty_rootfs" /bin/true 2>/dev/null; then
         echo "expected failure for volume missing colon" >&2; exit 1
     fi
-    if "${ROOT_DIR}/oyuha" -v "$T/vol_src:relative/path" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" -v "$T/vol_src:relative/path" "$T/empty_rootfs" /bin/true 2>/dev/null; then
         echo "expected failure for relative volume container path" >&2; exit 1
     fi
-    if "${ROOT_DIR}/oyuha" -v "$T/vol_src:/a/../b" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" -v "$T/vol_src:/a/../b" "$T/empty_rootfs" /bin/true 2>/dev/null; then
         echo "expected failure for '..' in volume container path" >&2; exit 1
     fi
-    if "${ROOT_DIR}/oyuha" -v "$T/vol_src:/" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" -v "$T/vol_src:/" "$T/empty_rootfs" /bin/true 2>/dev/null; then
         echo "expected failure for volume mounted on '/'" >&2; exit 1
     fi
-    if "${ROOT_DIR}/oyuha" -v "$T/vol_src:/data:bad" "$T/empty_rootfs" /bin/true 2>/dev/null; then
+    if "${OUT_DIR}/oyuha" -v "$T/vol_src:/data:bad" "$T/empty_rootfs" /bin/true 2>/dev/null; then
         echo "expected failure for invalid volume mode" >&2; exit 1
     fi
-    VOL_ERR="$("${ROOT_DIR}/oyuha" --volume="$T/does_not_exist:/data:ro" "$T/empty_rootfs" /bin/true 2>&1 || true)"
+    VOL_ERR="$("${OUT_DIR}/oyuha" --volume="$T/does_not_exist:/data:ro" "$T/empty_rootfs" /bin/true 2>&1 || true)"
     echo "$VOL_ERR" | grep -q "volume source not found"
     echo "ALL CLI VOLUME TESTS PASSED"
 
@@ -480,7 +540,7 @@ if [[ -x "${ROOT_DIR}/oyuha" ]]; then
     if [[ -f "${ROOT_DIR}/example/rootfs_amd64.tgz" ]]; then
         TAR_SHA="$(sha256sum "${ROOT_DIR}/example/rootfs_amd64.tgz" | awk '{print $1}')"
         # unshare is blocked in restricted sandboxes, so allow non-zero exit from run_rootfs
-        "${ROOT_DIR}/oyuha" --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
+        "${OUT_DIR}/oyuha" --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
         if [[ ! -f "$T/tcache/images/tar_${TAR_SHA}/.ready" ]]; then
             echo "local tarball was not extracted under tar_<sha256> cache dir" >&2
             exit 1
@@ -490,18 +550,18 @@ if [[ -x "${ROOT_DIR}/oyuha" ]]; then
             exit 1
         fi
         # Confirm `oyuha images` lists the extracted tarball as ready
-        TIMG_OUT="$("${ROOT_DIR}/oyuha" images --cache "$T/tcache")"
+        TIMG_OUT="$("${OUT_DIR}/oyuha" images --cache "$T/tcache")"
         echo "$TIMG_OUT" | grep -q 'rootfs_amd64.tgz'
         echo "$TIMG_OUT" | grep -q 'ready'
         # Confirm second run skips extraction when .ready exists for matching SHA-256
         rm -f "$T/tcache/images/tar_${TAR_SHA}/rootfs/etc/passwd"
-        "${ROOT_DIR}/oyuha" --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
+        "${OUT_DIR}/oyuha" --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
         if [[ -e "$T/tcache/images/tar_${TAR_SHA}/rootfs/etc/passwd" ]]; then
             echo "cached tarball was unexpectedly re-extracted" >&2
             exit 1
         fi
         # Confirm --pull forces re-extraction even when .ready exists
-        "${ROOT_DIR}/oyuha" --pull --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
+        "${OUT_DIR}/oyuha" --pull --cache "$T/tcache" "${ROOT_DIR}/example/rootfs_amd64.tgz" /bin/true >/dev/null 2>&1 || true
         if [[ ! -f "$T/tcache/images/tar_${TAR_SHA}/rootfs/etc/passwd" ]]; then
             echo "--pull did not re-extract cached tarball" >&2
             exit 1

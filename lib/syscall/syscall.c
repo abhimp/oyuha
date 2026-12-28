@@ -79,6 +79,11 @@ long sys_dup3(long oldfd, long newfd, long flags)
     return syscall3(SYS_dup3, oldfd, newfd, flags);
 }
 
+long sys_pipe2(int fds[2], long flags)
+{
+    return syscall2(SYS_pipe2, (long)fds, flags);
+}
+
 long sys_close(long fd)
 {
     return syscall1(SYS_close, fd);

@@ -23,6 +23,12 @@ jobs:
             strip: strip
             apt_pkg: ""
             run_tests: true
+          - target: linux-386
+            cc: "gcc -m32"
+            ar: ar
+            strip: strip
+            apt_pkg: gcc-multilib
+            run_tests: false
           - target: linux-arm64
             cc: aarch64-linux-gnu-gcc
             ar: aarch64-linux-gnu-ar
@@ -61,7 +67,7 @@ jobs:
           ./out/oyuha --help
           ./out/oyuha has /tmp
           ldd ./out/oyuha 2>&1 | grep -q "not a dynamic executable"
-          ./tests/run_tests.sh
+          OUT_DIR="${PWD}/out" ./tests/run_tests.sh
 
       - name: Package release archive
         run: |
